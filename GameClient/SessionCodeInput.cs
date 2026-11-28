@@ -27,14 +27,14 @@ internal sealed class SessionCodeInput : TextBox
             {
                 case Keys.C:
                     string copy = length == 0 ? Text : Text.Substring(start, length);
-                    if (copy.Length > 0) SessionClipboard.TryCopy(copy);
+                    if (copy.Length > 0) SdlInput.TryCopy(copy);
                     return;
                 case Keys.X:
-                    if (length > 0 && SessionClipboard.TryCopy(Text.Substring(start, length)))
+                    if (length > 0 && SdlInput.TryCopy(Text.Substring(start, length)))
                         base.OnKeyDown(Keys.Delete);
                     return;
                 case Keys.V:
-                    if (!shift) PasteCode(SessionClipboard.Read());
+                    if (!shift) PasteCode(SdlInput.Read());
                     return;
                 case Keys.Z:
                 case Keys.Y:

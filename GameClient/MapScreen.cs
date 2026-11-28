@@ -509,9 +509,6 @@ public partial class MapScreen
         _ => progressType.ToString(),
     };
 
-    private static string ProgressCostLabel((ResourceType Resource, int Amount)[] cost) =>
-        string.Join(", ", cost.Select(item => $"{ResourceName(item.Resource)} {item.Amount}"));
-
     private bool CanConfirmMove => _boardActionMode == BoardActionMode.MoveExplorer && _selectedRoute.Count > 1;
 
     private bool HandleBoardActionButtonClick(Point point)
@@ -810,9 +807,9 @@ public partial class MapScreen
                 ShowMessage("Выберите игрока для обмена.");
                 return;
             }
-            if (offer.Count == 0 || request.Count == 0)
+            if (request.Count == 0)
             {
-                ShowMessage("Выберите, что отдаёте и что просите в обмен.");
+                ShowMessage("Выберите ресурсы, которые хотите попросить.");
                 return;
             }
             if (offer.Keys.Any(request.ContainsKey))

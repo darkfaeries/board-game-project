@@ -68,15 +68,25 @@ public partial class MapScreen
     private void Art(string key, Rectangle bounds, Color? tint = null) =>
         _spriteBatch.Draw(_art[key], bounds, tint ?? Color.White);
 
-    private void DrawPanel(Rectangle panel, int border = 10)
+    private void DrawSidebarFrame()
     {
+        var texture = _art["action-dialog-frame"];
+        const int sourceBorder = 92;
+        const int border = 40;
         for (int row = 0; row < 3; row++)
         for (int col = 0; col < 3; col++)
         {
-            int x = col == 2 ? panel.Right - border : panel.X + col * border;
-            int y = row == 2 ? panel.Bottom - border : panel.Y + row * border;
-            Art($"panel-{row}-{col}", new Rectangle(x, y,
-                col == 1 ? panel.Width - 2 * border : border, row == 1 ? panel.Height - 2 * border : border));
+            int sourceX = col == 2 ? texture.Width - sourceBorder : col * sourceBorder;
+            int sourceY = row == 2 ? texture.Height - sourceBorder : row * sourceBorder;
+            var source = new Rectangle(sourceX, sourceY,
+                col == 1 ? texture.Width - 2 * sourceBorder : sourceBorder,
+                row == 1 ? texture.Height - 2 * sourceBorder : sourceBorder);
+            int x = col == 2 ? Sidebar.Right - border : Sidebar.X + col * border;
+            int y = row == 2 ? Sidebar.Bottom - border : Sidebar.Y + row * border;
+            var destination = new Rectangle(x, y,
+                col == 1 ? Sidebar.Width - 2 * border : border,
+                row == 1 ? Sidebar.Height - 2 * border : border);
+            _spriteBatch.Draw(texture, destination, source, Color.White);
         }
     }
 
@@ -191,7 +201,7 @@ public partial class MapScreen
             }
         }
         DrawPaintedButton(MenuButton, "Меню", true, MenuButton.Contains(mouse));
-        DrawPanel(Sidebar, 36);
+        DrawSidebarFrame();
         CenteredLabel("Ваше племя", new Rectangle(1510, 151, 346, 48), 38);
         if (game.You is { } me) DrawTribe(me, mouse);
         DrawPaintedButton(ExploreButton, CanConfirmMove ? $"Переместить ({_selectedRoute.Count - 1})" : "Исследовать",
@@ -233,8 +243,12 @@ public partial class MapScreen
     private void DrawTribe(PlayerSnapshot me, Point mouse)
     {
         var (portrait, tribe) = Identity(me.Color);
-        Art(portrait, new Rectangle(1528, 219, 94, 94));
-        Label(tribe + "\nплемя", new Rectangle(1652, 226, 192, 80), 32);
+        var identity = new Rectangle(1528, 214, 310, 104);
+        const int portraitSize = 92;
+        Art(portrait, new Rectangle(identity.X, identity.Center.Y - portraitSize / 2, portraitSize, portraitSize));
+        int nameLeft = identity.X + portraitSize + 16;
+        CenteredLabel($"{tribe} племя",
+            new Rectangle(nameLeft, identity.Y, identity.Right - nameLeft, identity.Height), 32);
         _spriteBatch.Draw(_pixel, new Rectangle(1510, 344, 346, 2), new Color(149, 108, 71));
         Label("Развитие племени", new Rectangle(1510, 362, 346, 38), 30);
         for (int i = 0; i < ProgressTypes.Length; i++)
@@ -242,14 +256,13 @@ public partial class MapScreen
             var row = ProgressRowBounds(i);
             var type = ProgressTypes[i];
             int level = me.ProgressLevel(type);
-            bool atMaxLevel = level >= GameConstants.MaxProgressLevel;
-            bool canUpgrade = CanBuild && !HasPendingDiscards && !HasPendingTrade && !atMaxLevel &&
-                              HasResources(me, ProgressCost(level + 1));
+            var cost = ProgressCost(level + 1);
+            bool canUpgrade = CanBuild && !HasPendingDiscards && !HasPendingTrade && cost.Length > 0 &&
+                              HasResources(me, cost);
             if (row.Contains(mouse))
             {
                 _spriteBatch.Draw(_pixel, row, Color.Wheat * 0.12f);
-                DrawTip(ProgressName(type) + " · " + (atMaxLevel ? "Максимальный уровень" :
-                    $"Следующий уровень: {ProgressCostLabel(ProgressCost(level + 1))}"), row.Y);
+                DrawProgressTip(row, type, level, cost, me);
             }
             Art(ProgressIcons[i], new Rectangle(row.X, row.Y + 4, 34, 34));
             Label(ProgressName(type), new Rectangle(row.X + 46, row.Y, 112, 42), 26);
@@ -275,12 +288,35 @@ public partial class MapScreen
         }
     }
 
-    private void DrawTip(string text, int y)
+    private void DrawProgressTip(Rectangle row, ProgressType type, int level,
+        (ResourceType Resource, int Amount)[] cost, PlayerSnapshot player)
     {
-        var bounds = new Rectangle(985, y, 470, 54);
-        DrawPanel(bounds);
-        bounds.Inflate(-14, -6);
-        CenteredLabel(text, bounds, 22);
+        const int width = 432;
+        int height = cost.Length == 0 ? 106 : 128;
+        var tip = new Rectangle(Sidebar.Left - width - 12, row.Center.Y - height / 2, width, height);
+        Art("action-dialog-frame", tip);
+
+        string title = cost.Length == 0 ? ProgressName(type) : $"{ProgressName(type)} · Уровень {level + 1}";
+        CenteredLabel(title, new Rectangle(tip.X + 30, tip.Y + 15, width - 60, 38), 28);
+        if (cost.Length == 0)
+        {
+            CenteredLabel("Максимальный уровень", new Rectangle(tip.X + 30, tip.Y + 58, width - 60, 36), 22);
+            return;
+        }
+
+        const int cellWidth = 118;
+        int x = tip.Center.X - cost.Length * cellWidth / 2;
+        foreach (var (resource, amount) in cost)
+        {
+            bool enough = player.Resource(resource) >= amount;
+            var icon = Resources.First(entry => entry.Type == resource).Icon;
+            var color = enough ? Ivory : new Color(244, 157, 138);
+            _spriteBatch.Draw(_pixel, new Rectangle(x + 4, tip.Y + 54, cellWidth - 8, 58), Color.Black * .26f);
+            Art(icon, new Rectangle(x + 18, tip.Y + 58, 28, 28), enough ? Color.White : Color.Gray);
+            CenteredLabel($"×{amount}", new Rectangle(x + 52, tip.Y + 56, 47, 32), 23, color);
+            CenteredLabel(ResourceName(resource), new Rectangle(x + 7, tip.Y + 88, cellWidth - 14, 22), 21, color);
+            x += cellWidth;
+        }
     }
 
     private void DrawPlayerDetails(PlayerSnapshot player, int cardCenter)

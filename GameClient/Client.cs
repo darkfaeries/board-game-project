@@ -191,15 +191,20 @@ namespace GameClient
         protected override void LoadContent()
         {
             MyraEnvironment.Game = this;
-            if (OperatingSystem.IsMacOS())
+            bool isMac = OperatingSystem.IsMacOS();
+            MyraEnvironment.DownKeysGetter = down =>
             {
-                // Myra implements editing shortcuts using Control. Accept either Mac modifier.
-                MyraEnvironment.DownKeysGetter = down =>
+                MyraEnvironment.DefaultDownKeysGetter(down);
+                if (isMac)
                 {
-                    MyraEnvironment.DefaultDownKeysGetter(down);
+                    // Myra implements editing shortcuts using Control. Accept Command too.
                     down[(int)Keys.LeftControl] |= down[(int)Keys.LeftWindows];
                     down[(int)Keys.RightControl] |= down[(int)Keys.RightWindows];
-                };
+                }
+                if (IsActive) SdlInput.AddLayoutShortcuts(down);
+            };
+            if (isMac)
+            {
                 MyraEnvironment.MouseInfoGetter = () =>
                 {
                     var mouse = MyraEnvironment.DefaultMouseInfoGetter();
@@ -478,7 +483,7 @@ namespace GameClient
                 if (e.Data == Keys.C && shortcut && !_codeInput.IsKeyboardFocused)
                 {
                     string? code = _isConnected ? _networkClient.GameCode : _codeInput.Text;
-                    if (!string.IsNullOrEmpty(code)) SessionClipboard.TryCopy(code);
+                    if (!string.IsNullOrEmpty(code)) SdlInput.TryCopy(code);
                 }
 
                 if (e.Data == Keys.Enter && !shortcut && _codeInput.IsKeyboardFocused && !_isConnected &&
@@ -572,7 +577,7 @@ namespace GameClient
             button.PressedBackground = new TextureRegion(tex);
         }
 
-        private void OnClientSizeChanged(object sender, EventArgs e)
+        private void OnClientSizeChanged(object? sender, EventArgs e)
         {
             if (_graphics.IsFullScreen) return;
 
@@ -607,7 +612,7 @@ namespace GameClient
             }
         }
 
-        private void OnKeyDown(object sender, InputKeyEventArgs e)
+        private void OnKeyDown(object? sender, InputKeyEventArgs e)
         {
             bool altEnter = (e.Key == Keys.Enter &&
                              (Keyboard.GetState().IsKeyDown(Keys.LeftAlt) ||
