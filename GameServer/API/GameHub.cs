@@ -236,11 +236,12 @@ class GameHub : Hub
                 throw new HubException($"Cannot roll dice in phase {session.GetGameState().Phase}");
             }
 
-            var player = session.GetPlayers()
-                        .FirstOrDefault(p => p.ConnectionId == Context.ConnectionId)
-                        ?? throw new HubException("Player doesn't exist");
+            var userId = GetUserIdFromContext();
+            var player = session.GetGameState().GetPlayer(userId)
+                ?? throw new HubException("Player not found");
 
             EnsureCurrentPlayer(session, player);
+
             if (playerId != player.Id)
             {
                 _logger.LogWarning($"Player {player.Id} supplied another player ID for rolling.");
@@ -624,13 +625,15 @@ class GameHub : Hub
         {
             lock (session.Gate)
             {
-                var player = session.GetPlayers()
-                    .FirstOrDefault(p => p.ConnectionId == Context.ConnectionId)
+                var userId = GetUserIdFromContext();
+                var player = session.GetGameState().GetPlayer(userId)
                     ?? throw new HubException("Player not found");
+
                 EnsureCurrentPlayer(session, player);
+
                 playerId = player.Id;
 
-                var result = submit(session, playerId);
+                var result = submit(session, player.Id);
                 if (!result.isSuccess)
                     throw new HubException("Failed to submit decision.");
 

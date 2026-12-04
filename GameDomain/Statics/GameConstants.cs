@@ -1,4 +1,3 @@
-namespace GameServer;
 
 public static class GameConstants
 {

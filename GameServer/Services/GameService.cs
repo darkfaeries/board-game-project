@@ -524,7 +524,6 @@ public class GameService : IGameService
             ExplorationCounterId = counter.Id,
             Terrain = counter.Terrain
         });
-        state.PendingDecisions.Remove(decision);
 
         return true;
     }

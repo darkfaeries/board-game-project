@@ -17,6 +17,11 @@ public interface IGameService
         Dictionary<ResourceType, int> selectedResources);
     void ConvertExplorerToCamp(GameSession session, Guid playerId, AxialCoords nodeCoords);
     void CreateExplorer(GameSession session, Guid playerId, AxialCoords nodeCoords);
+    bool SubmitTradeDecision(
+            GameSession session,
+            Guid tradeId,
+            bool isAccepted
+    );
     List<AxialCoords> MoveExplorer(GameSession session, Guid playerId, List<AxialCoords> route);
     bool SubmitChooseEnemy(GameSession session, Guid playerId, Guid decisionId, EnemyType enemyType);
     (bool isSuccess, List<AxialCoords>? moveResult) SubmitChooseEnemyDestination(
