@@ -17,6 +17,7 @@ public class GameClient
 
     public event Action<int>? PlayerCountChanged;
     public event Action<GameStartedEvent>? GameStarted;
+    public event Action<SetupDiceRolledEvent>? SetupDiceRolled;
     public event Action<TurnChangedEvent>? TurnChanged;
     public event Action<SevenRolledEvent>? SevenRolled;
     public event Action<DiscardResourcesSubmittedEvent>? DiscardResourcesSubmitted;
@@ -55,6 +56,9 @@ public class GameClient
 
     public Task<(bool Ok, string? Error)> StartGameAsync() =>
         InvokeGameMethodAsync("StartGame", false);
+
+    public Task<(bool Ok, string? Error)> RollSetupDiceAsync() =>
+        InvokeGameMethodAsync("RollSetupDice", false);
 
     public async Task<(bool Ok, string? Error)> ConnectAsync(string gameCode)
     {
@@ -166,6 +170,9 @@ public class GameClient
             PlayerCountChanged?.Invoke(PlayerCount);
         });
         _hub.On<GameStartedEvent>("GameStarted", value => GameStarted?.Invoke(value));
+        _hub.On<SetupDiceRolledEvent>(
+            "SetupDiceRolled",
+            value => SetupDiceRolled?.Invoke(value));
         _hub.On<TurnChangedEvent>("TurnChanged", value => TurnChanged?.Invoke(value));
         _hub.On<SevenRolledEvent>("SevenRolled", value => SevenRolled?.Invoke(value));
         _hub.On<DiscardResourcesSubmittedEvent>(
@@ -245,6 +252,12 @@ public class GameClient
 }
 
 public sealed record GameStartedEvent(Guid? CurrentPlayerId, TurnPhase CurrentPhase);
+public sealed record SetupDiceRolledEvent(
+    Guid PlayerId,
+    int DiceRoll,
+    bool OrderFinalized,
+    Guid[] PlayersToRollNext,
+    Guid[] SetupPlayerOrder);
 public sealed record TurnChangedEvent(Guid NextPlayerId, string NextPlayerUsername);
 public sealed record RollPhaseCompletedEvent(Guid PlayerId, int DiceRoll);
 public sealed record PlayerTradePhaseCompletedEvent(

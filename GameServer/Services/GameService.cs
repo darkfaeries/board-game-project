@@ -111,10 +111,13 @@ public class GameService : IGameService
         lock (session.Gate)
         {
             var state = session.GetGameState();
-            if (state.PendingExplorerMove != null || state.Status != GameStatus.Setup || state.CurrentPlayerId != playerId)
+            if (state.PendingExplorerMove != null ||
+                state.Status != GameStatus.Setup ||
+                state.Phase != TurnPhase.SetupPlacement ||
+                state.CurrentPlayerId != playerId)
             {
                 _logger.LogWarning($"Initial placement rejected in session {session.Code} for player {playerId}: " +
-                                    $"status is {state.Status}, current player is {state.CurrentPlayerId}.");
+                                    $"status is {state.Status}, phase is {state.Phase}, current player is {state.CurrentPlayerId}.");
                 return false;
             }
             if (!_boardService.PlaceInitialCamp(session, playerId, nodeCoords))
@@ -140,6 +143,78 @@ public class GameService : IGameService
             state.CurrentPlayerId = state.SetupPlayerOrder[index];
 
             return true;
+        }
+    }
+
+    public SetupDiceResult RollSetupDice(GameSession session, Guid playerId)
+    {
+        lock (session.Gate)
+        {
+            var state = session.GetGameState();
+            if (state.Status != GameStatus.Setup || state.Phase != TurnPhase.SetupRoll)
+                throw new GameRuleException("Setup dice rolling is not active.");
+
+            var activePlayers = state.SetupRollGroups
+                .Where(group => group.Count > 1)
+                .SelectMany(group => group)
+                .ToArray();
+
+            if (!activePlayers.Contains(playerId))
+                throw new GameRuleException("This player is not required to roll setup dice.");
+
+            if (state.SetupRolls.ContainsKey(playerId))
+                throw new GameRuleException("This player has already rolled setup dice.");
+
+            var roll = session.RollSetupDice();
+            state.SetupRolls.Add(playerId, roll);
+
+            var playersStillRolling = activePlayers
+                .Where(id => !state.SetupRolls.ContainsKey(id))
+                .ToArray();
+
+            if (playersStillRolling.Length > 0)
+            {
+                return new SetupDiceResult(
+                    playerId, roll, false, playersStillRolling, Array.Empty<Guid>());
+            }
+
+            var nextGroups = new List<List<Guid>>();
+            foreach (var group in state.SetupRollGroups)
+            {
+                if (group.Count == 1)
+                {
+                    nextGroups.Add(group);
+                    continue;
+                }
+
+                nextGroups.AddRange(group
+                    .GroupBy(id => state.SetupRolls[id])
+                    .OrderByDescending(rollGroup => rollGroup.Key)
+                    .Select(rollGroup => rollGroup.ToList()));
+            }
+
+            state.SetupRolls.Clear();
+            state.SetupRollGroups = nextGroups;
+
+            var playersToRollNext = nextGroups
+                .Where(group => group.Count > 1)
+                .SelectMany(group => group)
+                .ToArray();
+
+            if (playersToRollNext.Length > 0)
+            {
+                return new SetupDiceResult(
+                    playerId, roll, false, playersToRollNext, Array.Empty<Guid>());
+            }
+
+            state.SetupPlayerOrder = nextGroups
+                .SelectMany(group => group)
+                .ToArray();
+            state.CurrentPlayerId = state.SetupPlayerOrder[0];
+            state.Phase = TurnPhase.SetupPlacement;
+
+            return new SetupDiceResult(
+                playerId, roll, true, Array.Empty<Guid>(), state.SetupPlayerOrder);
         }
     }
 
