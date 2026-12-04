@@ -86,7 +86,7 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
             return -1;
         }
 
-        var diceRoll = RollTwoDice();
+        var diceRoll = Random.Shared.Next(1, 7) + Random.Shared.Next(1, 7);
         logger.LogInformation($"Player {gameState.CurrentPlayerId} rolled a {diceRoll}");
         return diceRoll;
     }
@@ -98,13 +98,10 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
             throw new InvalidOperationException("Setup dice can only be rolled during setup.");
         }
 
-        var diceRoll = RollTwoDice();
+        var diceRoll = Random.Shared.Next(1, 7) + Random.Shared.Next(1, 7);
         logger.LogInformation($"Setup dice roll: {diceRoll}");
         return diceRoll;
     }
-
-    private static int RollTwoDice() =>
-        Random.Shared.Next(1, 7) + Random.Shared.Next(1, 7);
 
     public PlayerColor? GivePlayerColor()
     {
