@@ -60,7 +60,7 @@ public class FriendService : IFriendService
         await _store.AddAsync(friendship);
         _logger.LogInformation($"Friend request {friendship.Id}: {userId} -> {targetId}");
         var namesDict = await _store.GetUsernamesAsync(new[] { userId });
-        var senderName = namesDict.TryGetValue(userId, out var name) ? name : "Unknown";
+        var senderName = namesDict.TryGetValue(userId, out var name) ? name : throw new FriendException("Can not find user by Id.");
         await _notifier.RequestReceivedAsync(targetId, new FriendRequestDto(friendship.Id, userId, senderName, friendship.CreatedAt));
     }
 
@@ -86,9 +86,8 @@ public class FriendService : IFriendService
         request.RespondedAt = DateTime.UtcNow;
         await _store.UpdateAsync(request);
         _logger.LogInformation($"Friend request {requestId} accepted by {userId}");
-        
         var names = await _store.GetUsernamesAsync(new[] { userId });
-        var accepterName = names.TryGetValue(userId, out var name) ? name : "Unknown";
+        var accepterName = names.TryGetValue(userId, out var name) ? name : throw new FriendException("Can not find user by Id.");
         await _notifier.RequestAcceptedAsync(request.RequesterId, new FriendDto(userId, accepterName, _presence.GetStatus(userId)));
     }
 
