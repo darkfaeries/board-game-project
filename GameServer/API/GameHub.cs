@@ -18,12 +18,14 @@ partial class GameHub : Hub
     private readonly IGameService _gameService;
 	private readonly IFriendService _friendService;
     private readonly IFriendNotifier _friendNotifier;
+    private readonly IRepository<User> _userRepository;
 
     public GameHub(
         ILogger<GameHub> logger, IGameStore store, 
         ITurnService turnService, IPlayerService playerService,
         IGameService gameService, ConnectionManager connectionManager,
-		IFriendService friendService, IFriendNotifier friendNotifier
+		    IFriendService friendService, IFriendNotifier friendNotifier,
+        IRepository<User> userRepository
         )
     {
         _logger = logger;
@@ -34,17 +36,19 @@ partial class GameHub : Hub
         _gameService = gameService;
 		_friendService = friendService;
         _friendNotifier = friendNotifier;
+        _userRepository = userRepository;
     }
 
     public override async Task OnConnectedAsync()
     {
         var userId = GetUserIdFromContext();
         bool wasOnlineBefore = _connectionManager.IsOnline(userId);
-    
-        _connectionManager.AddConnection(Context.ConnectionId, userId); 
-    
-        await OnFriendsConnectedAsync(userId, !wasOnlineBefore);
         
+        var claim = Context?.User?.Claims.FirstOrDefault(c => c.Type.StartsWith("IsGuest"));
+        string isGuest = claim?.Value ?? "false";
+
+        _connectionManager.AddConnection(Context!.ConnectionId, userId, isGuest);
+        await OnFriendsConnectedAsync(userId, !wasOnlineBefore);
         await base.OnConnectedAsync();
     }
 
@@ -604,7 +608,10 @@ partial class GameHub : Hub
             throw new HubException("Player not found in this session.");
         }
 
-        _connectionManager.AddConnection(Context.ConnectionId, userId);
+        var claim = Context?.User?.Claims.FirstOrDefault(c => c.Type.StartsWith("IsGuest"));
+        string isGuest = claim?.Value ?? "false";
+
+        _connectionManager.AddConnection(Context!.ConnectionId, userId, isGuest);
 
         await Groups.AddToGroupAsync(Context.ConnectionId, code);
         await Clients.Group(code).SendAsync("PlayerReconnected", userId);
@@ -652,6 +659,15 @@ partial class GameHub : Hub
                                 throw new HubException("Session doesn`t exist");
                             }
                         }
+                        if (_connectionManager.IsUserGuest(userId.Value))
+                        {
+                            var guestUser = _userRepository.GetAll().FirstOrDefault(u => u.Id == userId);
+                            if (guestUser != null)
+                            {
+                                _userRepository.Delete(guestUser.Username);
+                            }
+                        }
+                        
                     }
                     catch (TaskCanceledException)
                     {

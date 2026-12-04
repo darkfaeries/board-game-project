@@ -36,15 +36,9 @@ builder.Services.AddSwaggerGen(options =>
 
 
 builder.Services.AddSingleton<IGameStore, GameStore>();
+builder.Services.AddSingleton<IBoardFactory, BoardFactory>();
+builder.Services.AddSingleton<CsvBoardGenerator>();
 builder.Services.AddSingleton<ConnectionManager>();
-builder.Services.AddSingleton<IBoardFactory>(serviceProvider =>
-{
-    var environment = serviceProvider.GetRequiredService<IHostEnvironment>();
-    var mapsPath = System.IO.Path.Combine(
-        environment.ContentRootPath, "GameFiles", "Maps");
-    var logger = serviceProvider.GetRequiredService<ILogger<BoardFactory>>();
-    return new BoardFactory(mapsPath, logger);
-});
 builder.Services.AddTransient<ITurnService, TurnService>();
 builder.Services.AddTransient<IPlayerService, PlayerService>();
 builder.Services.AddTransient<IGameService, GameService>();
@@ -58,7 +52,7 @@ builder.Services.AddScoped<IFriendNotifier, FriendNotifier>();
 builder.Services.AddSingleton<IPresenceService, PresenceService>();
 
 builder.Services.AddDbContext<UserDbContext>(options =>
-    options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
+    DatabaseConfigurator.Configure(options, builder.Configuration));
 
 builder.Host.UseSerilog((context, services, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration));
@@ -113,10 +107,6 @@ if (app.Environment.IsDevelopment())
 app.MapControllers();
 app.MapHub<GameHub>("/gamehub");
 
-using (var scope = app.Services.CreateScope())
-{
-    var dbContext = scope.ServiceProvider.GetRequiredService<UserDbContext>();
-    dbContext.Database.Migrate(); 
-}
+DatabaseConfigurator.ApplyMigrationsIfPostgres<UserDbContext>(app);
 
 app.Run();
