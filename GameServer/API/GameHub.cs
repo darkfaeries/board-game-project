@@ -223,55 +223,61 @@ class GameHub : Hub
             throw new HubException("SessionId doesn`t exist");
         }
 
-        if (session.GetGameState().Phase != TurnPhase.Roll)
+        int diceRoll;
+        object? sevenRolled = null;
+        lock (session.Gate)
         {
-            _logger.LogCritical($"Failed to execute Roll Phase : player {playerId} cannot roll dice in phase {session.GetGameState().Phase}");
-            throw new HubException($"Cannot roll dice in phase {session.GetGameState().Phase}");
-        }
+            if (session.GetGameState().PendingExplorerMove != null)
+                throw new HubException("Pending Explorer move not finished.");
 
-        var userId = GetUserIdFromContext();
-        var player = session.GetGameState().GetPlayer(userId);
-
-        if (player == null)
-        {
-            _logger.LogWarning($"Player with user ID {userId} not found in session {code}.");
-            throw new HubException("Player not found.");
-        }
-        EnsureCurrentPlayer(session, player);
-        if (playerId != player.Id)
-        {
-            _logger.LogWarning($"Player {player.Id} supplied another player ID for rolling.");
-            throw new HubException("Invalid player ID.");
-        }
-
-        var diceRoll = session.RollDice();
-        if (diceRoll == -1)
-        {
-            _logger.LogCritical($"Failed to roll dice: player {player.Name} cannot roll dice in phase {session.GetGameState().Phase}");
-            throw new HubException($"Cannot roll dice in phase {session.GetGameState().Phase}");
-        }
-
-        if (diceRoll == 7)
-        {
-            _gameService.OnSevenRolled(session);
-            await Clients.Group(code).SendAsync("SevenRolled", new
+            if (session.GetGameState().Phase != TurnPhase.Roll)
             {
-                PlayerId = playerId,
-                DiceRoll = diceRoll,
-                PendingDecisions = session.GetGameState().PendingDecisions
-                    .Select(d => new
-                    {
-                        d.PlayerId,
-                        DecisionType = d.GetType().Name,
-                        RequiredCount = d is DiscardResourcesDecision discard
-                            ? discard.RequiredCount
-                            : 0
-                    })
-            });
+                _logger.LogCritical($"Failed to execute Roll Phase : player {playerId} cannot roll dice in phase {session.GetGameState().Phase}");
+                throw new HubException($"Cannot roll dice in phase {session.GetGameState().Phase}");
+            }
+
+            var player = session.GetPlayers()
+                        .FirstOrDefault(p => p.ConnectionId == Context.ConnectionId)
+                        ?? throw new HubException("Player doesn't exist");
+
+            EnsureCurrentPlayer(session, player);
+            if (playerId != player.Id)
+            {
+                _logger.LogWarning($"Player {player.Id} supplied another player ID for rolling.");
+                throw new HubException("Invalid player ID.");
+            }
+
+            diceRoll = session.RollDice();
+            if (diceRoll == -1)
+            {
+                _logger.LogCritical($"Failed to roll dice: player {player.Name} cannot roll dice in phase {session.GetGameState().Phase}");
+                throw new HubException($"Cannot roll dice in phase {session.GetGameState().Phase}");
+            }
+
+            if (diceRoll == 7)
+            {
+                _gameService.OnSevenRolled(session);
+                sevenRolled = new
+                {
+                    PlayerId = playerId,
+                    DiceRoll = diceRoll,
+                    PendingDecisions = session.GetGameState().PendingDecisions
+                        .Select(d => new
+                        {
+                            d.PlayerId,
+                            DecisionType = d.GetType().Name,
+                            RequiredCount = d is DiscardResourcesDecision discard
+                                ? discard.RequiredCount
+                                : 0
+                        }).ToArray()
+                };
+            }
+            else
+                _playerService.DistributeHexResources(session, diceRoll);
         }
-        
-        else 
-            _playerService.DistributeHexResources(session, diceRoll);
+
+        if (sevenRolled != null)
+            await Clients.Group(code).SendAsync("SevenRolled", sevenRolled);
 
         await Clients.Group(code).SendAsync("RollPhaseCompleted", new
         {
@@ -339,7 +345,7 @@ class GameHub : Hub
         }
 
         var decision = session.GetGameState().PendingDecisions
-            .FirstOrDefault(d => d is TradeDecision tradeDecision 
+            .FirstOrDefault(d => d is TradeDecision tradeDecision
             && tradeDecision.TradeId == tradeId && tradeDecision.TargetPlayerId == player.Id);
 
         if (decision == null)
@@ -573,14 +579,82 @@ class GameHub : Hub
 
         try
         {
-            _gameService.MoveExplorer(session, player.Id, route);
+            List<AxialCoords> result;
+            PendingDecision? decision;
+            lock (session.Gate)
+            {
+                result = _gameService.MoveExplorer(session, player.Id, route);
+                decision = session.GetGameState().PendingDecisions.FirstOrDefault(d => d.PlayerId == player.Id);
+            }
+            await SendExplorerMoveEvents(code, player.Id, result, decision);
         }
         catch (GameRuleException ex)
         {
             throw new HubException(ex.Message);
         }
+    }
 
-        await Clients.Group(code).SendAsync("ExplorerMoved", new { player.Id, route });
+    public Task SubmitChooseEnemy(string code, Guid decisionId, EnemyType enemyType)
+        => SubmitExplorationDecision(code, (session, playerId) =>
+            (_gameService.SubmitChooseEnemy(session, playerId, decisionId, enemyType), null));
+
+    public Task SubmitChooseEnemyDestination(string code, Guid decisionId, AxialCoords? destination)
+        => SubmitExplorationDecision(code, (session, playerId) =>
+            _gameService.SubmitChooseEnemyDestination(session, playerId, decisionId, destination));
+
+    public Task SubmitChooseStealTarget(string code, Guid decisionId, Guid? targetPlayerId)
+        => SubmitExplorationDecision(code, (session, playerId) =>
+            _gameService.SubmitChooseStealTarget(session, playerId, decisionId, targetPlayerId));
+
+    public Task SubmitChooseDesertificationHex(string code, Guid decisionId, AxialCoords? hexCoords)
+        => SubmitExplorationDecision(code, (session, playerId) =>
+            _gameService.SubmitChooseDesertificationHex(session, playerId, decisionId, hexCoords));
+
+    private async Task SubmitExplorationDecision(
+        string code,
+        Func<GameSession, Guid, (bool isSuccess, List<AxialCoords>? moveResult)> submit)
+    {
+        var session = _store.GetSession(code)
+            ?? throw new HubException("SessionId doesn`t exist");
+
+        Guid playerId;
+        List<AxialCoords>? moveResult;
+        PendingDecision? decision;
+        try
+        {
+            lock (session.Gate)
+            {
+                var player = session.GetPlayers()
+                    .FirstOrDefault(p => p.ConnectionId == Context.ConnectionId)
+                    ?? throw new HubException("Player not found");
+                EnsureCurrentPlayer(session, player);
+                playerId = player.Id;
+
+                var result = submit(session, playerId);
+                if (!result.isSuccess)
+                    throw new HubException("Failed to submit decision.");
+
+                moveResult = result.moveResult;
+                decision = session.GetGameState().PendingDecisions.FirstOrDefault(d => d.PlayerId == playerId);
+            }
+        }
+        catch (Exception ex) when (ex is GameRuleException or InvalidOperationException)
+        {
+            throw new HubException(ex.Message);
+        }
+
+        await SendExplorerMoveEvents(code, playerId, moveResult, decision);
+    }
+
+    private async Task SendExplorerMoveEvents(
+        string code, Guid playerId, List<AxialCoords>? moveResult, PendingDecision? decision)
+    {
+        if (moveResult != null)
+            await Clients.Group(code).SendAsync(
+                "ExplorerMoved", new { Id = playerId, Route = moveResult });
+
+        if (decision != null)
+            await Clients.Group(code).SendAsync("DesicionRequired", (object)decision);
     }
 
     public async Task AdvanceProgress(string code, ProgressType progressType)
@@ -711,7 +785,7 @@ class GameHub : Hub
                                 _userRepository.Delete(guestUser.Username);
                             }
                         }
-                        
+
                     }
                     catch (TaskCanceledException)
                     {
@@ -720,7 +794,6 @@ class GameHub : Hub
                 }, cts.Token);
             }
         }
-
 
         await base.OnDisconnectedAsync(exception);
     }
@@ -734,6 +807,7 @@ class GameHub : Hub
             throw new HubException("It is not your turn.");
         }
     }
+
     public async Task SubmitInitialPlacement(string code, AxialCoords nodeCoords)
     {
         var session = _store.GetSession(code);
