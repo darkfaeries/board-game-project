@@ -37,33 +37,6 @@ class GameHub : Hub
                     .FirstOrDefault(p => p.ConnectionId == Context.ConnectionId)
                     ?? throw new HubException("Player doesn't exist");
 
-        var result = _gameService.StartGame(session);
-        if (!result)
-        {
-            _logger.LogCritical($"Failed to start game in session {code}");
-            throw new HubException("Failed to start game");
-        }
-
-        await Clients.Group(code).SendAsync("GameStarted", new
-        {
-            session.GetGameState().CurrentPlayerId,
-            CurrentPhase = session.GetGameState().Phase
-        });
-    }
-
-    public async Task StartGame(string code)
-    {
-        var session = _store.GetSession(code);
-        if (session == null)
-        {
-            _logger.LogCritical($"Failed to start game: session with id {code} doesn`t exist");
-            throw new HubException("SessionId doesn`t exist");
-        }
-
-        var player = session.GetPlayers()
-                    .FirstOrDefault(p => p.ConnectionId == Context.ConnectionId)
-                    ?? throw new HubException("Player doesn't exist");
-
         var result = session.StartGame();
         if (!result)
         {
