@@ -315,7 +315,6 @@ partial class GameHub : Hub
             _logger.LogWarning($"Player with user ID {userId} not found in session {code}.");
             throw new HubException("Player not found.");
         }
-        EnsureCurrentPlayer(session, player);
 
         if (session.GetGameState().PendingDecisions.FirstOrDefault(d => d.PlayerId == player.Id) == null)
         {
@@ -849,13 +848,8 @@ partial class GameHub : Hub
         }
 
         var userId = GetUserIdFromContext();
-        var player = session.GetGameState().GetPlayer(userId);
-
-        if (player == null)
-        {
-            _logger.LogWarning($"Player with user ID {userId} not found in session {code}.");
-            throw new HubException("Player not found.");
-        }
+        var player = session.GetGameState().GetPlayer(userId)
+                     ?? throw new HubException("Player not found");
         EnsureCurrentPlayer(session, player);
 
         var result = _gameService.SubmitInitialPlacement(session, player.Id, nodeCoords);

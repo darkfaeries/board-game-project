@@ -645,7 +645,7 @@ public class GameService : IGameService
         }
 
         state.PendingDecisions.Remove(decision);
-            
+
         return true;
     }
 }

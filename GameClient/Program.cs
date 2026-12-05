@@ -20,8 +20,7 @@ using var host = builder.Build();
 
 await host.StartAsync();
 
-// из коммита ильи
-// using var game = new GameClient.Client();
-// game.Run();
+using var game = new GameClient.Client(host.Services.GetRequiredService<GameClient.GameClient>());
+game.Run();
 
 await host.StopAsync();
