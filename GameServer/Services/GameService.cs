@@ -34,6 +34,14 @@ public class GameService : IGameService
 
             _boardService.SetupBoard(session, session.GetGameState().Players.Count);
 
+            foreach (var player in session.GetGameState().Players)
+            {
+                _playerService.AddResources(
+                    session,
+                    player.Id,
+                    new Dictionary<ResourceType, int>{ [ResourceType.Meat] = 1 }
+                );
+            }
             return true;
         }
     }
