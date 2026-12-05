@@ -5,7 +5,13 @@ public interface IGameService
     bool StartGame(GameSession session);
     bool SubmitInitialPlacement(GameSession session, Guid playerId, AxialCoords nodeCoords);
     void OnSevenRolled(GameSession session);
-    public bool SubmitDiscardResources(
+    Guid TradeWithPlayer(
+        GameSession session,
+        Guid sourcePlayerId,
+        Guid targetPlayerId,
+        Dictionary<ResourceType, int> offeredResources,
+        Dictionary<ResourceType, int> requestedResources);
+    bool SubmitDiscardResources(
         GameSession session,
         Guid playerId,
         Dictionary<ResourceType, int> selectedResources);
@@ -31,4 +37,8 @@ public interface IGameService
         Guid decisionId,
         AxialCoords? hexCoords
     );
+    bool SubmitTradeDecision(
+        GameSession session,
+        Guid tradeId, 
+        bool isAccepted);
 }

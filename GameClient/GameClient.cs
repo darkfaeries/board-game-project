@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using System.Net.Http.Json;
 using System.Text.Json;
 
 namespace GameClient;
@@ -10,6 +12,8 @@ public class GameClient
     private readonly string _baseUrl;
     private readonly ILogger<GameClient> _logger;
     private HubConnection? _hub;
+    private readonly HttpClient _httpClient;
+    private string? _accessToken;
 
     public string? GameCode { get; private set; }
     public int PlayerCount { get; private set; }
@@ -20,20 +24,24 @@ public class GameClient
     public event Action<TurnChangedEvent>? TurnChanged;
     public event Action<SevenRolledEvent>? SevenRolled;
     public event Action<DiscardResourcesSubmittedEvent>? DiscardResourcesSubmitted;
+    public event Action<TradeDecisionSubmittedEvent>? TradeDecisionSubmitted;
     public event Action<RollPhaseCompletedEvent>? RollPhaseCompleted;
-    public event Action<PlayerTradePhaseCompletedEvent>? PlayerTradePhaseCompleted;
+    public event Action<PlayerTradeRequestedEvent>? PlayerTradeRequested;
     public event Action<BankTradeCompletedEvent>? BankTradeCompleted;
     public event Action<ExplorerCreatedEvent>? ExplorerCreated;
     public event Action<ExplorerMovedEvent>? ExplorerMoved;
     public event Action<ExplorerConvertedToCampEvent>? ExplorerConvertedToCamp;
     public event Action<ProgressAdvancedEvent>? ProgressAdvanced;
     public event Action<WinnerCheckedEvent>? WinnerChecked;
+    public event Action<PlayerReconnectedEvent>? PlayerReconnected;
     public event Action<InitialPlacementSubmittedEvent>? InitialPlacementSubmitted;
 
 
-    public GameClient(string baseUrl, ILogger<GameClient> logger)
+    public GameClient(
+        string baseUrl, ILogger<GameClient> logger, HttpClient? httpClient = null)
     {
         _baseUrl = baseUrl.TrimEnd('/');
+        _httpClient = httpClient ?? new HttpClient();
         _logger = logger;
     }
 
@@ -64,15 +72,12 @@ public class GameClient
             return (false, "Game code cannot be empty.");
         }
 
-        //пока нет авторизации будет рандомыш
-        var tempname = $"Player_{Guid.NewGuid().ToString().Substring(0, 4)}";
-
         try
         {
             await EnsureConnectedAsync();
 
             var code = gameCode.Trim().ToUpperInvariant();
-            var players = await _hub!.InvokeAsync<int>("JoinSession", code, tempname);
+            var players = await _hub!.InvokeAsync<int>("JoinSession", code);
 
             GameCode = code;
             PlayerCount = players;
@@ -91,12 +96,16 @@ public class GameClient
         InvokeGameMethodAsync("RollPhase", false, playerId);
 
     public Task<(bool Ok, string? Error)> DiscardResourcesDecisionAsync(
-        Guid playerId, Dictionary<ResourceType, int> selectedResources) =>
+        Dictionary<ResourceType, int> selectedResources) =>
         InvokeGameMethodAsync("DiscardResourcesDecision", false, selectedResources);
 
+    public Task<(bool Ok, string? Error)> SubmitTradeDecisionAsync(
+        Guid playerId, Guid tradeId, bool isAccepted) =>
+        InvokeGameMethodAsync("SubmitTradeDecision", false, playerId, tradeId, isAccepted);
+
     public Task<(bool Ok, string? Error)> TradeWithPlayerAsync(
-        Guid targetPlayerId, Dictionary<ResourceType, int> offer) =>
-        InvokeGameMethodAsync("TradeWithPlayer", false, targetPlayerId, offer);
+        Guid targetPlayerId, Dictionary<ResourceType, int> offer, Dictionary<ResourceType, int> request) =>
+        InvokeGameMethodAsync("TradeWithPlayer", false, targetPlayerId, offer, request);
 
     public Task<(bool Ok, string? Error)> TradeWithBankAsync(
         Dictionary<ResourceType, int> resourcesToGive,
@@ -120,9 +129,12 @@ public class GameClient
 
     public Task<(bool Ok, string? Error)> EndTurnAsync() =>
         InvokeGameMethodAsync("EndTurn", false);
-    
+
     public Task<(bool Ok, string? Error)> SubmitInitialPlacementAsync(AxialCoords nodeCoords) =>
         InvokeGameMethodAsync("SubmitInitialPlacement", false, nodeCoords);
+
+    public Task<(bool Ok, string? Error)> ReconnectAsync(string gameCode) =>
+        InvokeGameMethodAsync("ReconnectToSession", false, gameCode);
 
     public async Task DisconnectAsync()
     {
@@ -154,9 +166,15 @@ public class GameClient
             await DisconnectAsync();
 
         _hub = new HubConnectionBuilder()
-            .WithUrl($"{_baseUrl}/gamehub")
-            .WithAutomaticReconnect()
-            .Build();
+        .WithUrl(
+            $"{_baseUrl}/gamehub",
+            options =>
+            {
+                options.AccessTokenProvider = () =>
+                    Task.FromResult(_accessToken);
+            })
+        .WithAutomaticReconnect()
+        .Build();
 
         _hub.On<JsonElement>("PlayerCountChanged", payload =>
         {
@@ -169,12 +187,15 @@ public class GameClient
         _hub.On<TurnChangedEvent>("TurnChanged", value => TurnChanged?.Invoke(value));
         _hub.On<SevenRolledEvent>("SevenRolled", value => SevenRolled?.Invoke(value));
         _hub.On<DiscardResourcesSubmittedEvent>(
-            "DiscardResourcesSubmitted", 
+            "DiscardResourcesSubmitted",
             value => DiscardResourcesSubmitted?.Invoke(value));
+        _hub.On<TradeDecisionSubmittedEvent>(
+            "TradeDecisionSubmitted",
+            value => TradeDecisionSubmitted?.Invoke(value));
         _hub.On<RollPhaseCompletedEvent>("RollPhaseCompleted", value => RollPhaseCompleted?.Invoke(value));
-        _hub.On<PlayerTradePhaseCompletedEvent>(
-            "PlayerTradePhaseCompleted",
-            value => PlayerTradePhaseCompleted?.Invoke(value));
+        _hub.On<PlayerTradeRequestedEvent>(
+            "PlayerTradeRequested",
+            value => PlayerTradeRequested?.Invoke(value));
         _hub.On<BankTradeCompletedEvent>("BankTradeCompleted", value => BankTradeCompleted?.Invoke(value));
         _hub.On<ExplorerCreatedEvent>("ExplorerCreated", value => ExplorerCreated?.Invoke(value));
         _hub.On<ExplorerMovedEvent>("ExplorerMoved", value => ExplorerMoved?.Invoke(value));
@@ -183,10 +204,12 @@ public class GameClient
             value => ExplorerConvertedToCamp?.Invoke(value));
         _hub.On<ProgressAdvancedEvent>("ProgressAdvanced", value => ProgressAdvanced?.Invoke(value));
         _hub.On<WinnerCheckedEvent>("WinnerChecked", value => WinnerChecked?.Invoke(value));
+        _hub.On<PlayerReconnectedEvent>("PlayerReconnected", value => PlayerReconnected?.Invoke(value));
+
         _hub.On<InitialPlacementSubmittedEvent>(
             "InitialPlacementSubmitted",
             value => InitialPlacementSubmitted?.Invoke(value));
-        
+
         await _hub.StartAsync();
     }
 
@@ -222,6 +245,33 @@ public class GameClient
         }
     }
 
+    public async Task AuthenticateForDevelopmentAsync()
+    {
+        var response = await _httpClient.PostAsJsonAsync(
+            $"{_baseUrl}/api/auth/dev/login",
+            new
+            {
+                username = "dev",
+                password = ""
+            });
+
+        if (!response.IsSuccessStatusCode)
+        {
+            var error = await response.Content.ReadAsStringAsync();
+
+            throw new HttpRequestException(
+                $"Development login failed: {response.StatusCode}. {error}");
+        }
+
+        _accessToken = await response.Content.ReadAsStringAsync();
+
+        if (string.IsNullOrWhiteSpace(_accessToken))
+        {
+            throw new InvalidOperationException(
+                "Development login returned an empty token.");
+        }
+    }
+
     private (bool Ok, string? Error) Fail(Exception ex)
     {
         ClearSession();
@@ -247,10 +297,12 @@ public class GameClient
 public sealed record GameStartedEvent(Guid? CurrentPlayerId, TurnPhase CurrentPhase);
 public sealed record TurnChangedEvent(Guid NextPlayerId, string NextPlayerUsername);
 public sealed record RollPhaseCompletedEvent(Guid PlayerId, int DiceRoll);
-public sealed record PlayerTradePhaseCompletedEvent(
+public sealed record PlayerTradeRequestedEvent(
     Guid Source,
     Guid Target,
-    Dictionary<ResourceType, int> Offer);
+    Dictionary<ResourceType, int> Offer,
+    Dictionary<ResourceType, int> Request,
+    Guid TradeId);
 
 public sealed record BankTradeCompletedEvent(
     Guid PlayerId,
@@ -265,6 +317,12 @@ public sealed record WinnerCheckedEvent(Guid Id);
 public sealed record SevenRolledEvent(Guid Id, int DiceRoll, List<PendingDecisionEvent> PendingDecisions);
 public sealed record PendingDecisionEvent(Guid PlayerId, string DecisionType, int RequiredCount);
 public sealed record DiscardResourcesSubmittedEvent(Guid Id);
+public sealed record TradeDecisionSubmittedEvent(
+    Guid SourcePlayerId,
+    Guid TargetPlayerId,
+    Guid TradeId,
+    bool IsAccepted);
+public sealed record PlayerReconnectedEvent(string code);
 public sealed record InitialPlacementSubmittedEvent(
     Guid PlayerId,
     AxialCoords NodeCoords,
