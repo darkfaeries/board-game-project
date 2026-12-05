@@ -37,5 +37,7 @@ public sealed class BotRegistry
     }
 
     public IEnumerable<KeyValuePair<string, ConcurrentDictionary<Guid, RandomBotAgent>>> Sessions => _sessions;
+    internal bool IsRegistered(string code, ConcurrentDictionary<Guid, RandomBotAgent> agents) =>
+        _sessions.TryGetValue(code, out var current) && ReferenceEquals(current, agents);
     public void Forget(string code) => _sessions.TryRemove(code, out _);
 }

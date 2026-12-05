@@ -8,85 +8,72 @@ internal sealed class BotWorker(
     IGameStore store,
     IServiceScopeFactory scopes,
     IHubContext<GameHub> hub,
-    ILogger<BotWorker> logger
+    ILoggerFactory loggers
 ) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
-        while (await timer.WaitForNextTickAsync(stoppingToken))
+        var runners = new Dictionary<string, SessionBotRunner>();
+        try
         {
-            foreach (var (code, agents) in registry.Sessions)
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
+            while (await timer.WaitForNextTickAsync(stoppingToken))
             {
-                var session = store.GetSession(code);
-                if (session == null)
+                var sessions = registry.Sessions.ToDictionary();
+                foreach (var (code, runner) in runners.ToArray())
                 {
-                    registry.Forget(code);
-                    continue;
+                    if (runner.Completion.IsCompleted ||
+                        !sessions.TryGetValue(code, out var agents) ||
+                        !ReferenceEquals(agents, runner.Agents) ||
+                        !runner.IsSessionActive())
+                    {
+                        runners.Remove(code);
+                        await runner.DisposeAsync();
+                    }
                 }
 
-                foreach (var (id, agent) in agents)
+                foreach (var (code, agents) in sessions)
                 {
-                    try
+                    if (!registry.IsRegistered(code, agents))
+                        continue;
+
+                    var session = store.GetSession(code);
+                    if (session == null)
                     {
-                        if (!CanAct(session, id))
-                            continue;
-
-                        await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
-
-                        using var scope = scopes.CreateScope();
-                        var events = agent.Step(session,
-                            scope.ServiceProvider.GetRequiredService<IGameService>(),
-                            scope.ServiceProvider.GetRequiredService<IPlayerService>(),
-                            scope.ServiceProvider.GetRequiredService<ITurnService>(),
-                            scope.ServiceProvider.GetRequiredService<ILogger<RandomBotAgent>>());
-
-                        foreach (var item in events)
-                            await hub.Clients.Group(code).SendAsync(item.Name, item.Payload, stoppingToken);
-
-                        if (events.Any(e => e.Name == "WinnerChecked"))
-                        {
-                            registry.Forget(code);
-                            break;
-                        }
+                        registry.Forget(code);
+                        continue;
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        logger.LogError(
-                            ex,
-                            "[BOT][{BotId}] Room={RoomCode} Bot stopped after an error",
-                             id,
-                             code
-                        );
 
-                        agents.TryRemove(id, out _);
+                    lock (session.Gate)
+                    {
+                        if (session.GetGameState().Status == GameStatus.Finished || agents.IsEmpty)
+                            continue;
+                    }
+
+                    if (!runners.ContainsKey(code))
+                    {
+                        runners.Add(code, new SessionBotRunner(
+                            session,
+                            agents,
+                            registry,
+                            store,
+                            scopes,
+                            hub,
+                            loggers.CreateLogger<SessionBotRunner>(),
+                            stoppingToken));
                     }
                 }
             }
         }
-    }
-
-    private static bool CanAct(GameSession session, Guid playerId)
-    {
-        lock (session.Gate)
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            var state = session.GetGameState();
-            if (state.GetPlayer(playerId) == null ||
-                state.Status is not (GameStatus.Setup or GameStatus.Playing))
-                return false;
-
-            if (state.PendingDecisions.Any(d =>
-                d is DiscardResourcesDecision && d.PlayerId == playerId ||
-                d is TradeDecision trade && trade.TargetPlayerId == playerId))
-                return true;
-
-            if (state.CurrentPlayerId != playerId)
-                return false;
-
-            if (state.PendingDecisions.FirstOrDefault() is ExplorationDecision exploration)
-                return exploration.PlayerId == playerId;
-
-            return state.PendingDecisions.Count == 0 && state.PendingExplorerMove == null;
+            // Normal server shutdown. Each runner has a linked cancellation token.
+        }
+        finally
+        {
+            await Task.WhenAll(
+                runners.Values.Select(runner =>
+                    runner.DisposeAsync().AsTask()));
         }
     }
 }
