@@ -214,6 +214,29 @@ class GameHub : Hub
         return session.GetPlayers().Count();
     }
 
+    public async Task RollSetupDice(string code)
+    {
+        var session = _store.GetSession(code);
+        if (session == null)
+            throw new HubException("SessionId doesn`t exist");
+
+        var player = session.GetPlayers()
+            .FirstOrDefault(p => p.ConnectionId == Context.ConnectionId)
+            ?? throw new HubException("Player doesn't exist");
+
+        SetupDiceResult result;
+        try
+        {
+            result = _gameService.RollSetupDice(session, player.Id);
+        }
+        catch (GameRuleException ex)
+        {
+            throw new HubException(ex.Message);
+        }
+
+        await Clients.Group(code).SendAsync("SetupDiceRolled", result);
+    }
+
     public async Task RollPhase(string code, Guid playerId)
     {
         var session = _store.GetSession(code);
