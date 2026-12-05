@@ -458,7 +458,7 @@ public sealed record ProgressAdvancedEvent(Guid Id, ProgressType ProgressType);
 public sealed record WinnerCheckedEvent(Guid Id);
 public sealed record SevenRolledEvent(Guid PlayerId, int DiceRoll, List<PendingDecisionEvent> PendingDecisions);
 public sealed record PendingDecisionEvent(Guid PlayerId, string DecisionType, int RequiredCount);
-public sealed record DiscardResourcesSubmittedEvent(Guid PlayerId);
+public sealed record DiscardResourcesSubmittedEvent(Guid Id);
 public sealed record TradeDecisionSubmittedEvent(
     Guid SourcePlayerId,
     Guid TargetPlayerId,
