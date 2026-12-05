@@ -8,7 +8,7 @@ using GameServer;
 
 namespace WebAPI.API;
 
-class GameHub : Hub
+partial class GameHub : Hub
 {
     ILogger<GameHub> _logger;
     private readonly IGameStore _store;
@@ -16,12 +16,15 @@ class GameHub : Hub
     private readonly IPlayerService _playerService;
     private readonly ConnectionManager _connectionManager;
     private readonly IGameService _gameService;
+	private readonly IFriendService _friendService;
+    private readonly IFriendNotifier _friendNotifier;
     private readonly IRepository<User> _userRepository;
 
     public GameHub(
         ILogger<GameHub> logger, IGameStore store, 
         ITurnService turnService, IPlayerService playerService,
         IGameService gameService, ConnectionManager connectionManager,
+		    IFriendService friendService, IFriendNotifier friendNotifier,
         IRepository<User> userRepository
         )
     {
@@ -31,18 +34,21 @@ class GameHub : Hub
         _playerService = playerService;
         _connectionManager = connectionManager;
         _gameService = gameService;
+		_friendService = friendService;
+        _friendNotifier = friendNotifier;
         _userRepository = userRepository;
     }
 
     public override async Task OnConnectedAsync()
     {
         var userId = GetUserIdFromContext();
-
+        bool wasOnlineBefore = _connectionManager.IsOnline(userId);
+        
         var claim = Context?.User?.Claims.FirstOrDefault(c => c.Type.StartsWith("IsGuest"));
         string isGuest = claim?.Value ?? "false";
 
         _connectionManager.AddConnection(Context!.ConnectionId, userId, isGuest);
-
+        await OnFriendsConnectedAsync(userId, !wasOnlineBefore);
         await base.OnConnectedAsync();
     }
 
@@ -764,6 +770,11 @@ class GameHub : Hub
         var userId = _connectionManager.RemoveConnection(Context.ConnectionId);
         if (userId != null)
         {
+            bool isStillOnline = _connectionManager.IsOnline(userId.Value);
+            if (!isStillOnline)
+            {
+                await OnFriendsDisconnectedAsync(userId.Value);
+            }
             foreach (var (code, session) in _store.GetSessions())
             {
                 var player = session.GetGameState().GetPlayer(userId.Value);
