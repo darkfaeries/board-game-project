@@ -3,6 +3,7 @@ namespace GameServer;
 public interface IGameService
 {
     bool StartGame(GameSession session);
+    SetupDiceResult RollSetupDice(GameSession session, Guid playerId);
     bool SubmitInitialPlacement(GameSession session, Guid playerId, AxialCoords nodeCoords);
     void OnSevenRolled(GameSession session);
     Guid TradeWithPlayer(

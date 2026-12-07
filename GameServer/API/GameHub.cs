@@ -220,6 +220,34 @@ partial class GameHub : Hub
         return session.GetPlayers().Count();
     }
 
+    public async Task RollSetupDice(string code)
+    {
+        var session = _store.GetSession(code);
+        if (session == null)
+            throw new HubException("SessionId doesn`t exist");
+
+        var userId = GetUserIdFromContext();
+        var player = session.GetGameState().GetPlayer(userId);
+
+        if (player == null)
+        {
+            _logger.LogWarning($"Player with user ID {userId} not found in session {code}.");
+            throw new HubException("Player not found.");
+        }
+
+        SetupDiceResult result;
+        try
+        {
+            result = _gameService.RollSetupDice(session, player.Id);
+        }
+        catch (GameRuleException ex)
+        {
+            throw new HubException(ex.Message);
+        }
+
+        await Clients.Group(code).SendAsync("SetupDiceRolled", result);
+    }
+
     public async Task RollPhase(string code, Guid playerId)
     {
         var session = _store.GetSession(code);
