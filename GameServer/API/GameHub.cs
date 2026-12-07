@@ -226,9 +226,14 @@ partial class GameHub : Hub
         if (session == null)
             throw new HubException("SessionId doesn`t exist");
 
-        var player = session.GetPlayers()
-            .FirstOrDefault(p => p.ConnectionId == Context.ConnectionId)
-            ?? throw new HubException("Player doesn't exist");
+        var userId = GetUserIdFromContext();
+        var player = session.GetGameState().GetPlayer(userId);
+
+        if (player == null)
+        {
+            _logger.LogWarning($"Player with user ID {userId} not found in session {code}.");
+            throw new HubException("Player not found.");
+        }
 
         SetupDiceResult result;
         try
