@@ -71,6 +71,12 @@ builder.Services.AddHostedService<BotWorker>();
 builder.Services.AddTransient<IRepository<User>, UserRepository>();
 builder.Services.AddSignalR();
 
+builder.Services.AddScoped<IFriendshipStore, EfFriendshipStore>();
+builder.Services.AddScoped<IFriendService, FriendService>();
+
+builder.Services.AddScoped<IFriendNotifier, FriendNotifier>(); 
+builder.Services.AddSingleton<IPresenceService, PresenceService>();
+
 builder.Services.AddDbContext<UserDbContext>(options =>
     DatabaseConfigurator.Configure(options, builder.Configuration));
 

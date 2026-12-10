@@ -152,8 +152,7 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
 
     public Player[] GetPlayers() => gameState.Players.ToArray();
     public GameState GetGameState() => gameState;
-
-    //TODO: strange
+    
     public bool CalculateVictoryPoints(Guid playerId)
     {
         int victoryPoints = 0;
