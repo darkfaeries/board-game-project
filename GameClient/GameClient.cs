@@ -71,6 +71,43 @@ public class GameClient : IAsyncDisposable
     public Task<(bool Ok, string? Error)> StartGameAsync() =>
         InvokeGameMethodAsync("StartGame", false);
 
+    public async Task<(bool Ok, string? Error)> AddBotAsync()
+    {
+        if (!_hasJoinedSession ||
+            string.IsNullOrWhiteSpace(GameCode) ||
+            string.IsNullOrWhiteSpace(_accessToken))
+            return (false, "Сначала создайте комнату и подключитесь к ней.");
+
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                $"{_baseUrl}/api/sessions/{Uri.EscapeDataString(GameCode)}/bots");
+
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+
+            using var response = await _httpClient.SendAsync(request);
+            if (response.IsSuccessStatusCode)
+                return (true, null);
+
+            var body = await response.Content.ReadAsStringAsync();
+            var error = response.StatusCode switch
+            {
+                System.Net.HttpStatusCode.Unauthorized => "Сервер не подтвердил авторизацию. Переподключитесь к комнате.",
+                System.Net.HttpStatusCode.Forbidden => "Добавить бота может только участник комнаты.",
+                System.Net.HttpStatusCode.NotFound => "Комната или API ботов не найдены. Проверьте, что сервер обновлён.",
+                System.Net.HttpStatusCode.Conflict when body.Contains("full", StringComparison.OrdinalIgnoreCase) => "В комнате нет свободных мест.",
+                System.Net.HttpStatusCode.Conflict => "Нельзя добавить бота после начала игры.",
+                _ => "Сервер не смог добавить бота. Попробуйте ещё раз."
+            };
+            return (false, error);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to add bot");
+            return (false, "Не удалось связаться с сервером при добавлении бота.");
+        }
+    }
+
     public async Task<(bool Ok, string? Error)> AuthenticateGuestAsync(string username)
     {
         if (!string.IsNullOrWhiteSpace(_accessToken))

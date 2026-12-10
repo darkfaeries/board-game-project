@@ -40,6 +40,11 @@ namespace GameClient
         private Button _connectButton = null!;
         private Label _connectLabelMain = null!;
         private Label _connectLabelShadow = null!;
+        private Button _addBotButton = null!;
+        private Panel _addBotContainer = null!;
+        private bool _ownsRoom;
+        private bool _addingBot;
+        private readonly ConcurrentQueue<Action> _menuUpdates = new();
 
         private bool _isConnected = false;
         private bool _isApplyingClientSizeChanges;
@@ -246,6 +251,7 @@ namespace GameClient
                 _appState = AppState.MainMenu;
                 _ = _networkClient.DisconnectAsync();
                 _isConnected = false;
+                _ownsRoom = false;
                 _gameStarted = false;
                 _gameStartEventPending = 0;
                 _myPlayerId = null;
@@ -466,6 +472,19 @@ namespace GameClient
             buttonsPanel.Widgets.Add(WrapWithShadow(exitButton, buttonTex, 300, 110));
 
             contentStack.Widgets.Add(buttonsPanel);
+
+            var botTextContainer = new Panel { Margin = new Thickness(0, -10, 0, 0) };
+            botTextContainer.Widgets.Add(new Label { Text = "Добавить бота", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.Black * 0.7f, Font = regularFont, Left = 2, Top = 2 });
+            botTextContainer.Widgets.Add(new Label { Text = "Добавить бота", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.White, Font = regularFont });
+            _addBotButton = new Button { Content = botTextContainer };
+            StyleAssetButton(_addBotButton, buttonTex, 300, 110);
+            _addBotButton.TouchDown += (_, _) => { botTextContainer.Left = 4; botTextContainer.Top = 4; };
+            _addBotButton.TouchUp += (_, _) => { botTextContainer.Left = 0; botTextContainer.Top = 0; };
+            _addBotButton.TouchLeft += (_, _) => { botTextContainer.Left = 0; botTextContainer.Top = 0; };
+            _addBotButton.Click += (_, _) => OnAddBotClicked();
+            _addBotContainer = WrapWithShadow(_addBotButton, buttonTex, 300, 110);
+            _addBotContainer.Visible = false;
+            contentStack.Widgets.Add(_addBotContainer);
             mainCard.Widgets.Add(contentStack);
 
             mainCardContainer.Widgets.Add(mainCardShadow);
@@ -652,6 +671,7 @@ namespace GameClient
 
         private async void OnCreateClicked()
         {
+            if (_addingBot) return;
             if (_isConnected)
             {
                 if (_gameStarted)
@@ -693,6 +713,7 @@ namespace GameClient
                 string code = result.Data ?? string.Empty;
                 Interlocked.Exchange(ref _createdRoomCode, code);
                 await ConnectToSessionAsync(code);
+                _ownsRoom = _isConnected;
             }
             else
             {
@@ -709,6 +730,7 @@ namespace GameClient
 
         private async void OnConnectClicked()
         {
+            if (_addingBot) return;
             if (_isConnected)
             {
                 _connectLabelMain.Text = _connectLabelShadow.Text = "Отключаемся…";
@@ -755,6 +777,7 @@ namespace GameClient
         {
             await _networkClient.DisconnectAsync();
             _isConnected = false;
+            _ownsRoom = false;
             _gameStarted = false;
             _mapScreen.Reset();
             _pendingSnapshot = null;
@@ -765,8 +788,36 @@ namespace GameClient
             _connectLabelMain.Text = _connectLabelShadow.Text = "Подключиться";
         }
 
+        private async void OnAddBotClicked()
+        {
+            if (_addingBot || !_ownsRoom || !_isConnected || _gameStarted ||
+                !_createButton.Enabled || _networkClient.PlayerCount >= GameConstants.MaxPlayers) return;
+
+            _addingBot = true;
+            _addBotButton.Enabled = false;
+            _createButton.Enabled = false;
+            _connectButton.Enabled = false;
+            _statusLabelMain.Text = _statusLabelShadow.Text = "Добавляем бота…";
+            var code = _networkClient.GameCode;
+            var result = await _networkClient.AddBotAsync();
+            // Apply completion on the game thread, not the HTTP continuation thread.
+            _menuUpdates.Enqueue(() =>
+            {
+                _addingBot = false;
+                _createButton.Enabled = true;
+                _connectButton.Enabled = true;
+                if (!_isConnected || _networkClient.GameCode != code || _gameStarted) return;
+                _statusLabelMain.Text = _statusLabelShadow.Text = result.Ok
+                    ? $"Бот добавлен, код: {code}, игроков: {_networkClient.PlayerCount}"
+                    : result.Error ?? "Не удалось добавить бота";
+                _statusLabelMain.TextColor = result.Ok ? Color.LightGreen : Color.LightCoral;
+                if (result.Ok) _snapshotDirty = true;
+            });
+        }
+
         protected override void Update(GameTime gameTime)
         {
+            while (_menuUpdates.TryDequeue(out var update)) update();
             if (Interlocked.Exchange(ref _createdRoomCode, null) is { } code)
                 _codeInput.SetRoomCode(code);
 
@@ -776,6 +827,10 @@ namespace GameClient
                 _createLabelMain.Text = _createLabelShadow.Text = "Продолжить";
                 _appState = AppState.InGame;
             }
+
+            _addBotContainer.Visible = _ownsRoom && _isConnected && !_gameStarted;
+            _addBotButton.Enabled = !_addingBot && _createButton.Enabled && _networkClient.IsConnected &&
+                _networkClient.PlayerCount < GameConstants.MaxPlayers;
 
             PumpSnapshot();
 
