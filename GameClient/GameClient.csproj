@@ -30,6 +30,7 @@
 
   <ItemGroup>
     <None Update="assets\painted\*"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Update="assets\rooms\*.png"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Update="assets\arial.ttf">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
