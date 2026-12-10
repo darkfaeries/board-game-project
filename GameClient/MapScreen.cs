@@ -92,6 +92,8 @@ public partial class MapScreen
         _tradeRequest.Clear();
         _discardSelection.Clear();
         _collectedTribeNodes.Clear();
+        _collectedExplorationPaths.Clear();
+        _explorerAnimations.Clear();
         _tribeCounterPlayerCount = null;
         _bankResourceToGet = ResourceType.Meat;
         Busy = false;
@@ -336,6 +338,8 @@ public partial class MapScreen
 
     public void Update(GameTime gameTime, bool windowActive)
     {
+        UpdateExplorerAnimations((float)gameTime.ElapsedGameTime.TotalSeconds);
+
         if (_message is not null)
         {
             _messageSeconds -= (float)gameTime.ElapsedGameTime.TotalSeconds;
@@ -866,6 +870,7 @@ public partial class MapScreen
         foreach (var hex in _board.Hexes.Values)
             DrawNumberToken(hex);
         DrawHoveredActionTarget();
+        DrawExplorationCounters();
         DrawPieces();
         _spriteBatch.End();
 
@@ -895,6 +900,11 @@ public partial class MapScreen
         {
             _pointerPressOrigin = null;
             _collectedTribeNodes.Clear();
+            if (_snapshot is not null)
+            {
+                _collectedExplorationPaths.Clear();
+                _explorerAnimations.Clear();
+            }
             _tribeCounterPlayerCount = null;
         }
 
@@ -999,11 +1009,14 @@ public partial class MapScreen
 
             foreach (var explorer in player.Explorers)
             {
+                if (IsExplorerAnimating(player.Id, explorer)) continue;
                 Vector2 position = WorldPosition(explorer);
                 DrawDiamond(position, 0.5f, PieceOutline);
                 DrawDiamond(position, 0.38f, color);
             }
         }
+
+        DrawExplorerAnimations();
 
         if (_selectedExplorer is not null)
             DrawDisc(HexLayout.ToWorld(_selectedExplorer), 0.88f, Color.Yellow * 0.8f);

@@ -74,6 +74,7 @@ namespace GameClient
         private volatile PendingTradeState _pendingTrade = new(null);
         private volatile string? _pendingTradeNotice;
         private readonly ConcurrentQueue<AxialCoords> _pendingTribeCollections = new();
+        private readonly ConcurrentQueue<(string? GameCode, ExplorerMovedEvent Move)> _explorerMoves = new();
 
         private Guid? _myPlayerId;
         private bool _gameStarted;
@@ -155,7 +156,11 @@ namespace GameClient
                 _snapshotDirty = true;
             };
             _networkClient.ExplorerCreated += _ => _snapshotDirty = true;
-            _networkClient.ExplorerMoved += _ => _snapshotDirty = true;
+            _networkClient.ExplorerMoved += value =>
+            {
+                _explorerMoves.Enqueue((_networkClient.GameCode, value));
+                _snapshotDirty = true;
+            };
             _networkClient.ExplorerConvertedToCamp += value =>
             {
                 _pendingTribeCollections.Enqueue(value.NodeCoords);
@@ -862,6 +867,10 @@ namespace GameClient
                 _pendingSnapshot = null;
                 _mapScreen.ApplySnapshot(snapshot);
             }
+
+            while (_explorerMoves.TryDequeue(out var move))
+                if (move.GameCode == _networkClient.GameCode)
+                    _mapScreen.ApplyExplorerMove(move.Move);
 
             if (!_snapshotDirty) return;
 
