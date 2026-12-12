@@ -889,7 +889,8 @@ partial class GameHub : Hub
 
     private Guid GetUserIdFromContext()
     {
-        var userIdString = Context?.User?.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        var userIdString = Context?.User?.FindFirstValue(ClaimTypes.NameIdentifier)
+                           ?? Context?.User?.FindFirstValue(JwtRegisteredClaimNames.Sub);
         if (Guid.TryParse(userIdString, out var userId))
         {
             return userId;
