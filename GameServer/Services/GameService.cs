@@ -145,6 +145,7 @@ public class GameService : IGameService
                                    $"cannot place a camp at {nodeCoords}");
                 return false;
             }
+            session.MatchTracker.ForPlayer(playerId).RecordSettlementBuilt();
             state.CompletedSetupPlacementsCount++;
             var count = state.SetupPlayerOrder.Length;
             if (state.CompletedSetupPlacementsCount == count * GameConstants.InitialCampsCount)
@@ -193,6 +194,7 @@ public class GameService : IGameService
 
             player.TribesCollected.Add(tribe);
             _playerService.SpendResources(session, playerId, GameCosts.CampCost);
+            session.MatchTracker.ForPlayer(playerId).RecordSettlementBuilt();
 
             _logger.LogInformation(
                 $"Converted explorer to camp for player {playerId} at ({nodeCoords.q}, {nodeCoords.r}).");
@@ -225,6 +227,7 @@ public class GameService : IGameService
 
             _boardService.PlaceExplorer(session, playerId, nodeCoords);
             _playerService.SpendResources(session, playerId, GameCosts.ExplorerCost);
+            session.MatchTracker.ForPlayer(playerId).RecordExplorerBuilt();
         }
     }
 
@@ -321,6 +324,9 @@ public class GameService : IGameService
             var to = route[move.CurPosInRoute + 1];
             move.ActiveCounter = _boardService.TakeExplorationCounter(session, from, to);
             move.CurPosInRoute++;
+            session.MatchTracker.ForPlayer(move.PlayerId).RecordPathTraveled();
+            if (move.ActiveCounter != null)
+                session.MatchTracker.ForPlayer(move.PlayerId).RecordHexExplored();
 
             if (move.ActiveCounter != null)
             {
@@ -431,6 +437,7 @@ public class GameService : IGameService
                     {
                         target.Resources.Spend(resource, 1);
                         player.Resources.Add(resource, 1);
+                        session.MatchTracker.ForPlayer(playerId).RecordResourceGained(resource, 1);
                         break;
                     }
                     ticket -= count;

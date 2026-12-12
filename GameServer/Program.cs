@@ -66,7 +66,14 @@ builder.Services.AddTransient<IBoardService>(serviceProvider =>
 builder.Services.AddTransient<ITurnService, TurnService>();
 builder.Services.AddTransient<IPlayerService, PlayerService>();
 builder.Services.AddTransient<IGameService, GameService>();
+
 builder.Services.AddTransient<IRepository<User>, UserRepository>();
+builder.Services.AddTransient<IRepository<UserAchievement>, UserAchievementsRepository>();
+builder.Services.AddTransient<IRepository<AchievementDefinition>, AchievementDefinitionRepository>();
+builder.Services.AddTransient<IRepository<UserStats>, UserStatsRepository>();
+
+builder.Services.AddScoped<AchievementService>();
+
 builder.Services.AddSignalR();
 
 builder.Services.AddScoped<IFriendshipStore, EfFriendshipStore>();
@@ -76,7 +83,13 @@ builder.Services.AddScoped<IFriendNotifier, FriendNotifier>();
 builder.Services.AddSingleton<IPresenceService, PresenceService>();
 
 builder.Services.AddDbContext<UserDbContext>(options =>
-    DatabaseConfigurator.Configure(options, builder.Configuration));
+    DatabaseConfigurator.Configure(options, builder.Configuration, "Users"));
+builder.Services.AddDbContext<AchievementDefinitionDbContext>(options =>
+    DatabaseConfigurator.Configure(options, builder.Configuration, "AchievementDefinitions"));
+builder.Services.AddDbContext<UserAchievementsDbContext>(options =>
+    DatabaseConfigurator.Configure(options, builder.Configuration, "UserAchievements"));
+builder.Services.AddDbContext<UserStatsDbContext>(options =>
+    DatabaseConfigurator.Configure(options, builder.Configuration, "UserStats"));
 
 builder.Host.UseSerilog((context, services, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration));
@@ -132,5 +145,8 @@ app.MapControllers();
 app.MapHub<GameHub>("/gamehub");
 
 DatabaseConfigurator.ApplyMigrationsIfPostgres<UserDbContext>(app);
+DatabaseConfigurator.ApplyMigrationsIfPostgres<AchievementDefinitionDbContext>(app);
+DatabaseConfigurator.ApplyMigrationsIfPostgres<UserAchievementsDbContext>(app);
+DatabaseConfigurator.ApplyMigrationsIfPostgres<UserStatsDbContext>(app);
 
 app.Run();

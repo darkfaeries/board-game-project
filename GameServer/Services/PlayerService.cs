@@ -57,6 +57,7 @@ public class PlayerService : IPlayerService
         foreach (var (resource, amount) in resources)
         {
             player.Resources.Add(resource, amount);
+            session.MatchTracker.ForPlayer(playerId).RecordResourceGained(resource, amount);
         }
 
         _logger.LogInformation($"Added resources to player {playerId}.");
@@ -104,6 +105,8 @@ public class PlayerService : IPlayerService
             session,
             playerId,
             new Dictionary<ResourceType, int> { { resourceToGet, 1 } });
+            
+        session.MatchTracker.ForPlayer(playerId).RecordTradeCompleted();
 
         _logger.LogInformation($"Player {playerId} completed a bank trade.");
     }
@@ -142,6 +145,9 @@ public class PlayerService : IPlayerService
 
         SpendResources(session, targetPlayerId, requestedResources);
         AddResources(session, targetPlayerId, offeredResources);
+
+        session.MatchTracker.ForPlayer(sourcePlayerId).RecordTradeCompleted();
+        session.MatchTracker.ForPlayer(targetPlayerId).RecordTradeCompleted();
 
         _logger.LogInformation($"Trade completed between players {sourcePlayerId} and {targetPlayerId}.");
         return true;
