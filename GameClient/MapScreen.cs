@@ -24,9 +24,19 @@ public partial class MapScreen
     private SpriteBatch _spriteBatch = null!;
     private FontSystem _numberFontSystem = null!;
     private SpriteFontBase _numberFont = null!;
+    private Texture2D _numberTokenTexture = null!;
+    private const float NumberTokenDiameter = 0.68f;
+    private const float NumberTextHeight = 0.34f;
+    private readonly Dictionary<int, (string Text, Vector2 Origin, float Scale)> _numberTokenLabels = new();
     private BoardState _board = null!;
 
-    private Mesh _boardMesh = null!;
+    private Mesh? _boardMesh;
+    private Mesh _nodeMesh = null!;
+    private TexturedMesh _regularPathMesh = null!;
+    private TexturedMesh _explorationPathMesh = null!;
+    private Texture2D _routeTexture = null!;
+    private Rectangle _routeVisibleBounds;
+    private const float RouteWidth = 0.10f;
     private Dictionary<TerrainType, Texture2D> _terrainTextures = new();
     private Dictionary<TerrainType, TexturedMesh> _terrainMeshes = new();
     private Vector2 _boardMin;
@@ -78,9 +88,11 @@ public partial class MapScreen
 
     public void Reset()
     {
+        ResetResourceAnimations();
         ResetPointerInput();
         _exploreOpen = _tradeOpen = false;
         _snapshot = null;
+        _activePlayerPulseSeconds = 0f;
         _message = null;
         _messageSeconds = 0f;
         _boardActionMode = BoardActionMode.None;
@@ -147,44 +159,93 @@ public partial class MapScreen
         {
             TextureEnabled = true,
             VertexColorEnabled = false,
+            LightingEnabled = false,
+            FogEnabled = false,
+            DiffuseColor = Vector3.One,
+            Alpha = 1f,
         };
 
         _spriteBatch = new SpriteBatch(_graphicsDevice);
         LoadPaintedArt();
+        LoadActivePlayerHighlight();
         _numberFontSystem = new FontSystem();
         _numberFontSystem.AddFont(File.ReadAllBytes(System.IO.Path.Combine(ArtDirectory, "Alegreya-Bold.ttf")));
         _numberFont = _numberFontSystem.GetFont(64);
-
+        // Independent, neutral mip chain: never inherit terrain color/sharpening settings.
+        // Premultiplied-alpha area filtering keeps the painted silhouette free of halos.
+        _numberTokenTexture = MapTextureProcessor.Load(_graphicsDevice,
+            System.IO.Path.Combine(TileDirectory, "NumberToken.png"),
+            new MapRenderSettings { EnableEnhancements = false, EnableMipmaps = true }, false);
         _pixel = new Texture2D(_graphicsDevice, 1, 1);
         _pixel.SetData(new[] { Color.White });
         _circle = CreateCircleTexture(128);
         _ring = CreateRingTexture(128);
+        LoadPieceTextures();
 
         LoadTerrainTextures();
+        _routeTexture = MapTextureProcessor.Load(_graphicsDevice, System.IO.Path.Combine(TileDirectory, "Route.png"), _renderSettings, true);
+        CreateMapSamplers();
+        _routeVisibleBounds = FindVisibleBounds(_routeTexture);
+        RebuildBoardMesh();
+    }
+
+    private void RebuildBoardMesh()
+    {
+        _boardMesh?.Dispose();
+        _regularPathMesh?.Dispose();
+        _explorationPathMesh?.Dispose();
+        UnloadResourceHighlight();
         _boardMesh = BuildBoardMesh();
+        RebuildNodeMesh();
+        LoadResourceHighlight();
+
+        _numberTokenLabels.Clear();
+        foreach (int number in _board.Hexes.Values.Select(hex => hex.NumberToken).Where(n => n > 0).Distinct())
+        {
+            string text = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var bounds = _numberFont.TextBounds(text, Vector2.Zero);
+            float scale = Math.Min(NumberTextHeight / (bounds.Y2 - bounds.Y),
+                NumberTokenDiameter * 0.74f / (bounds.X2 - bounds.X));
+            _numberTokenLabels[number] = (text,
+                new Vector2((bounds.X + bounds.X2) / 2f, (bounds.Y + bounds.Y2) / 2f), scale);
+        }
     }
 
     public void UnloadContent()
     {
         _mapClip.Dispose();
         _boardMesh?.Dispose();
+        _nodeMesh?.Dispose();
+        _regularPathMesh?.Dispose();
+        _explorationPathMesh?.Dispose();
+        _routeTexture?.Dispose();
+        _numberTokenTexture?.Dispose();
+        _numberTokenLabels.Clear();
         _pixel?.Dispose();
         _circle?.Dispose();
         _ring?.Dispose();
+        _campTextures?.Dispose();
+        _explorerTextures?.Dispose();
         foreach (var mesh in _terrainMeshes.Values)
             mesh.Dispose();
         foreach (var texture in _terrainTextures.Values)
             texture.Dispose();
         foreach (var texture in _art.Values) texture.Dispose();
+        UnloadActivePlayerHighlight();
+        UnloadResourceHighlight();
         _effect?.Dispose();
         _textureEffect?.Dispose();
+        _terrainSampler?.Dispose();
+        foreach (var sampler in _terrainProfileSamplers.Values) sampler.Dispose();
+        _routeSampler?.Dispose();
         _spriteBatch?.Dispose();
         _numberFontSystem?.Dispose();
     }
 
-    private Mesh BuildBoardMesh()
+    private Mesh? BuildBoardMesh()
     {
         var mb = new MeshBuilder();
+        bool hasUntexturedHexes = false;
         var tileBuilders = _board.Hexes.Values
             .Select(hex => hex.Terrain)
             .Where(_terrainTextures.ContainsKey)
@@ -192,7 +253,8 @@ public partial class MapScreen
             .ToDictionary(
             terrain => terrain,
             _ => new TexturedMeshBuilder());
-        var pathsAdded = new HashSet<Path>();
+        var regularPaths = new TexturedMeshBuilder();
+        var explorationPaths = new TexturedMeshBuilder();
 
         foreach (var hex in _board.Hexes.Values)
         {
@@ -203,37 +265,36 @@ public partial class MapScreen
             if (tileBuilders.TryGetValue(hex.Terrain, out var tileBuilder))
             {
                 Texture2D texture = _terrainTextures[hex.Terrain];
-                tileBuilder.AddHexagon(center, 1f, 1f, texture.Width, texture.Height, new Vector2(0.5f));
+                tileBuilder.AddHexagon(center, HexLayout.HexCorners(hex.Coords), 1f,
+                    texture.Width, texture.Height, new Vector2(0.5f));
             }
             else
+            {
                 mb.AddHexagon(center, 1f, TerrainColor(hex.Terrain));
+                hasUntexturedHexes = true;
+            }
 
-            mb.AddCircle(center, 0.3f, new Color(245, 225, 185));
         }
 
-        foreach (var path in _board.ExplorationPaths.Keys)
+        foreach (var path in RenderablePaths(_board))
         {
-            AddExplorationPath(mb, path);
-            pathsAdded.Add(path);
+            if (_board.ExplorationPaths.ContainsKey(path))
+                AddExplorationPath(explorationPaths, path);
+            else
+                AddRegularPath(regularPaths, path);
         }
 
+        _regularPathMesh = regularPaths.Build(_graphicsDevice);
+        _explorationPathMesh = explorationPaths.Build(_graphicsDevice);
+
+        // Include off-tile graph vertices and marker extents in the fit, without
+        // changing the camera whenever a tribe counter is collected.
         foreach (var node in _board.Nodes.Values)
         {
-            foreach (var other in node.Coords.HexGetNeighbors())
-            {
-                if (other.IsHex()) continue;
-                if (!_board.Nodes.ContainsKey(other)) continue;
-
-                Path path = new Path(node.Coords, other);
-                if (!pathsAdded.Contains(path) && !_board.BlockedPaths.Contains(path))
-                {
-                    AddRegularPath(mb, path);
-                    pathsAdded.Add(path);
-                }
-            }
-            AddNode(mb, node);
+            Vector2 position = HexLayout.ToWorld(node.Coords);
+            mb.IncludePoint(position - new Vector2(0.22f));
+            mb.IncludePoint(position + new Vector2(0.22f));
         }
-
         _boardMin = mb.Min;
         _boardMax = mb.Max;
         foreach (var mesh in _terrainMeshes.Values)
@@ -241,77 +302,77 @@ public partial class MapScreen
         _terrainMeshes = tileBuilders.ToDictionary(
             pair => pair.Key,
             pair => pair.Value.Build(_graphicsDevice));
-        return mb.Build(_graphicsDevice);
+        // With textured terrain and sprite tokens, this builder contains only bounds.
+        return hasUntexturedHexes ? mb.Build(_graphicsDevice) : null;
     }
 
     private void LoadTerrainTextures()
     {
-
-
-        foreach (TerrainType terrain in Enum.GetValues<TerrainType>())
+        var files = new Dictionary<TerrainType, string>
         {
-            string texturePath = System.IO.Path.Combine(ArtDirectory, $"{terrain.ToString().ToLowerInvariant()}.png");
-            if (File.Exists(texturePath))
-                _terrainTextures[terrain] = LoadTextureWithMipmaps(texturePath);
+            [TerrainType.Mountains] = "mountains.png",
+            [TerrainType.Hills] = "hills.png",
+            [TerrainType.Plains] = "plains.png",
+            [TerrainType.Forest] = "forest.png",
+        };
+        foreach (var (terrain, file) in files)
+            _terrainTextures[terrain] = MapTextureProcessor.Load(_graphicsDevice, System.IO.Path.Combine(TileDirectory, file), _renderSettings, false, terrain);
+    }
+
+    private static readonly string TileDirectory = System.IO.Path.Combine(AppContext.BaseDirectory, "assets", "tiles");
+
+    private static IEnumerable<Path> RenderablePaths(BoardState board)
+    {
+        var pathsAdded = new HashSet<Path>();
+        foreach (var node in board.Nodes.Values)
+        foreach (var other in node.Coords.NodeGetNodeNeighbors())
+        {
+            if (!board.Nodes.ContainsKey(other)) continue;
+            var path = new Path(node.Coords, other);
+            if (!board.BlockedPaths.Contains(path) && pathsAdded.Add(path))
+                yield return path;
         }
     }
 
-    private Texture2D LoadTextureWithMipmaps(string path)
+    private void AddExplorationPath(TexturedMeshBuilder mb, Path path)
     {
-        using var source = Texture2D.FromFile(_graphicsDevice, path);
-        int width = source.Width;
-        int height = source.Height;
-        var currentPixels = new Color[width * height];
-        source.GetData(currentPixels);
+        AddTexturedPath(mb, path, RouteWidth * 1.08f);
+    }
 
-        var texture = new Texture2D(_graphicsDevice, width, height, true, SurfaceFormat.Color);
-        texture.SetData(0, null, currentPixels, 0, currentPixels.Length);
+    private void AddRegularPath(TexturedMeshBuilder mb, Path path)
+    {
+        AddTexturedPath(mb, path, RouteWidth);
+    }
 
-        int level = 1;
-        while (width > 1 || height > 1)
+    private void AddTexturedPath(TexturedMeshBuilder mb, Path path, float width)
+    {
+        mb.AddPath(HexLayout.ToWorld(path.from), HexLayout.ToWorld(path.to), width,
+            _routeVisibleBounds, _routeTexture.Width, _routeTexture.Height);
+    }
+
+    private static Rectangle FindVisibleBounds(Texture2D texture)
+    {
+        var pixels = new Color[texture.Width * texture.Height];
+        texture.GetData(pixels);
+        int left = texture.Width, top = texture.Height, right = -1, bottom = -1;
+        for (int y = 0; y < texture.Height; y++)
+        for (int x = 0; x < texture.Width; x++)
         {
-            int nextWidth = Math.Max(1, width / 2);
-            int nextHeight = Math.Max(1, height / 2);
-            var nextPixels = new Color[nextWidth * nextHeight];
-
-            for (int y = 0; y < nextHeight; y++)
-            {
-                for (int x = 0; x < nextWidth; x++)
-                {
-                    int x0 = Math.Min(x * 2, width - 1);
-                    int x1 = Math.Min(x0 + 1, width - 1);
-                    int y0 = Math.Min(y * 2, height - 1);
-                    int y1 = Math.Min(y0 + 1, height - 1);
-
-                    Color a = currentPixels[y0 * width + x0];
-                    Color b = currentPixels[y0 * width + x1];
-                    Color c = currentPixels[y1 * width + x0];
-                    Color d = currentPixels[y1 * width + x1];
-                    nextPixels[y * nextWidth + x] = new Color(
-                        (byte)((a.R + b.R + c.R + d.R + 2) / 4),
-                        (byte)((a.G + b.G + c.G + d.G + 2) / 4),
-                        (byte)((a.B + b.B + c.B + d.B + 2) / 4),
-                        (byte)((a.A + b.A + c.A + d.A + 2) / 4));
-                }
-            }
-
-            texture.SetData(level++, null, nextPixels, 0, nextPixels.Length);
-            width = nextWidth;
-            height = nextHeight;
-            currentPixels = nextPixels;
+            if (pixels[y * texture.Width + x].A < 8) continue;
+            left = Math.Min(left, x);
+            right = Math.Max(right, x);
+            top = Math.Min(top, y);
+            bottom = Math.Max(bottom, y);
         }
-
-        return texture;
+        if (right < left) throw new InvalidDataException("Route.png contains no visible pixels.");
+        return new Rectangle(left, top, right - left + 1, bottom - top + 1);
     }
 
-    private static void AddExplorationPath(MeshBuilder mb, Path path)
+    private Mesh BuildNodeMesh()
     {
-        mb.AddLine(HexLayout.ToWorld(path.from), HexLayout.ToWorld(path.to), 0.055f, new Color(217, 180, 119));
-    }
-
-    private static void AddRegularPath(MeshBuilder mb, Path path)
-    {
-        mb.AddLine(HexLayout.ToWorld(path.from), HexLayout.ToWorld(path.to), 0.025f, new Color(213, 173, 112));
+        var mb = new MeshBuilder();
+        foreach (var node in _board.Nodes.Values) AddNode(mb, node);
+        return mb.Build(_graphicsDevice);
     }
 
     private static void AddNode(MeshBuilder mb, Node node)
@@ -339,7 +400,10 @@ public partial class MapScreen
 
     public void Update(GameTime gameTime, bool windowActive)
     {
+        UpdateResourceAnimations((float)gameTime.ElapsedGameTime.TotalSeconds);
         UpdateExplorerAnimations((float)gameTime.ElapsedGameTime.TotalSeconds);
+        _activePlayerPulseSeconds = (_activePlayerPulseSeconds +
+            (float)gameTime.ElapsedGameTime.TotalSeconds) % ActivePlayerPulsePeriod;
 
         if (_message is not null)
         {
@@ -348,6 +412,7 @@ public partial class MapScreen
                 _message = null;
         }
 
+        UpdateResourceHighlight((float)gameTime.ElapsedGameTime.TotalSeconds, windowActive ? HudMouse : null);
         UpdatePointerInput(windowActive ? HudMouse : null, Mouse.GetState());
     }
 
@@ -355,6 +420,7 @@ public partial class MapScreen
     {
         _dragPoint = null;
         _lastWheel = null;
+        ResetResourceHighlight();
         _pointerReady = false;
         _pointerWasPressed = false;
         _pointerPressOrigin = null;
@@ -864,6 +930,7 @@ public partial class MapScreen
 
     public void Draw(GameTime gameTime)
     {
+        if (!CanShowResourceHighlight) ResetResourceHighlight();
         _graphicsDevice.Clear(new Color(32, 27, 25));
         var viewport = _graphicsDevice.Viewport;
         _spriteBatch.Begin(transformMatrix: HudToScreen, samplerState: SamplerState.LinearClamp);
@@ -881,17 +948,38 @@ public partial class MapScreen
         var bottomRight = Vector2.Transform((MapArea.Location + MapArea.Size).ToVector2(), HudToScreen).ToPoint();
         _graphicsDevice.ScissorRectangle = new Rectangle(viewport.Bounds.Location + topLeft, bottomRight - topLeft);
         _graphicsDevice.RasterizerState = _mapClip;
-        _graphicsDevice.BlendState = BlendState.Opaque;
-        _graphicsDevice.SamplerStates[0] = SamplerState.LinearClamp;
+        _graphicsDevice.DepthStencilState = DepthStencilState.None;
+        _graphicsDevice.BlendState = BlendState.AlphaBlend;
+        _graphicsDevice.SamplerStates[0] = _terrainSampler;
         foreach (var (terrain, mesh) in _terrainMeshes)
+        {
+            _graphicsDevice.SamplerStates[0] = _terrainProfileSamplers.TryGetValue(terrain, out var sampler) ? sampler : _terrainSampler;
+            _textureEffect.DiffuseColor = new Vector3(ResourceTerrainBrightness(terrain));
             mesh.Draw(_graphicsDevice, _textureEffect, _terrainTextures[terrain]);
+        }
+        _textureEffect.DiffuseColor = Vector3.One;
+        _boardMesh?.Draw(_graphicsDevice, _effect);
+        DrawResourceTerrainHighlight(world);
+        DrawProductionTiles(world);
 
-        _boardMesh.Draw(_graphicsDevice, _effect);
+        _graphicsDevice.BlendState = BlendState.AlphaBlend;
+        _graphicsDevice.SamplerStates[0] = _routeSampler;
+        _regularPathMesh.Draw(_graphicsDevice, _textureEffect, _routeTexture);
+        _textureEffect.DiffuseColor = new Vector3(0.88f, 0.94f, 1f);
+        _explorationPathMesh.Draw(_graphicsDevice, _textureEffect, _routeTexture);
+        _textureEffect.DiffuseColor = Vector3.One;
+        // Golden edges remain visible over Route; tokens, nodes and pieces stay above them.
+        DrawResourceTerrainContours();
 
         _spriteBatch.Begin(transformMatrix: world, rasterizerState: _mapClip, samplerState: SamplerState.LinearClamp);
         foreach (var hex in _board.Hexes.Values)
             DrawNumberToken(hex);
+        _spriteBatch.End();
+        // Keep tribe markers above terrain effects and number tokens.
+        _nodeMesh.Draw(_graphicsDevice, _effect);
+        _spriteBatch.Begin(transformMatrix: world, rasterizerState: _mapClip, samplerState: SamplerState.LinearClamp);
         DrawHoveredActionTarget();
+        DrawSelectedRoute();
         DrawExplorationCounters();
         DrawPieces();
         _spriteBatch.End();
@@ -905,14 +993,24 @@ public partial class MapScreen
     {
         if (hex.NumberToken <= 0) return;
 
-        const float textHeight = 0.42f;
-        string text = hex.NumberToken.ToString();
-        Vector2 textSize = _numberFont.MeasureString(text);
-        float scale = textHeight / _numberFont.MeasureString("0").Y;
-        Vector2 origin = textSize / 2f;
-        Color color = hex.NumberToken is 6 or 8 ? new Color(190, 30, 30) : new Color(70, 40, 20);
+        Vector2 center = HexLayout.ToWorld(hex.Coords);
+        float productionAlpha = ProductionTokenAlpha(hex.Coords);
+        if (productionAlpha > 0)
+            DrawDisc(center, NumberTokenDiameter * 1.3f, ResourceGlowColor * (.35f * productionAlpha));
+        _spriteBatch.Draw(_numberTokenTexture, center, null, Color.White, 0f,
+            new Vector2(_numberTokenTexture.Width / 2f, _numberTokenTexture.Height / 2f),
+            NumberTokenDiameter / _numberTokenTexture.Width, SpriteEffects.None, 0f);
+        if (productionAlpha > 0)
+            _spriteBatch.Draw(_numberTokenTexture, center, null, new Color(40, 32, 20, 0) * productionAlpha, 0f,
+                new Vector2(_numberTokenTexture.Width / 2f, _numberTokenTexture.Height / 2f),
+                NumberTokenDiameter / _numberTokenTexture.Width, SpriteEffects.None, 0f);
 
-        _spriteBatch.DrawString(_numberFont, text, HexLayout.ToWorld(hex.Coords), color, 0f, origin, new Vector2(scale));
+        var label = _numberTokenLabels[hex.NumberToken];
+        Color color = hex.NumberToken is 6 or 8
+            ? new Color(181, 28, 18)
+            : new Color(56, 32, 13);
+        _spriteBatch.DrawString(_numberFont, label.Text, center, color, 0f,
+            label.Origin, new Vector2(label.Scale));
     }
 
     /// <summary>
@@ -930,6 +1028,7 @@ public partial class MapScreen
             RebuildBoardMesh();
         }
 
+        ApplyResourceProductionSnapshot(snapshot);
         if (_snapshot?.GameCode != snapshot.GameCode)
         {
             _pointerPressOrigin = null;
@@ -980,7 +1079,7 @@ public partial class MapScreen
         if (_board.Nodes.TryGetValue(nodeCoords, out var node) && node.HasTribeCounter)
         {
             node.HasTribeCounter = false;
-            RebuildBoardMesh();
+            RebuildNodeMesh();
         }
     }
 
@@ -999,14 +1098,14 @@ public partial class MapScreen
         }
 
         if (changed)
-            RebuildBoardMesh();
+            RebuildNodeMesh();
     }
 
-    private void RebuildBoardMesh()
+    private void RebuildNodeMesh()
     {
-        var oldBoardMesh = _boardMesh;
-        _boardMesh = BuildBoardMesh();
-        oldBoardMesh?.Dispose();
+        var oldNodeMesh = _nodeMesh;
+        _nodeMesh = BuildNodeMesh();
+        oldNodeMesh?.Dispose();
     }
 
     public void ShowMessage(string message, bool isError = true)
@@ -1016,16 +1115,30 @@ public partial class MapScreen
         _messageSeconds = 8f;
     }
 
-    private void DrawPieces()
+    private void DrawSelectedRoute()
     {
-        if (_snapshot is null) return;
-
         for (int i = 1; i < _selectedRoute.Count; i++)
         {
             var from = HexLayout.ToWorld(_selectedRoute[i - 1]);
             var to = HexLayout.ToWorld(_selectedRoute[i]);
-            DrawLine(from, to, 0.12f, new Color(255, 244, 100) * 0.9f);
+            DrawCenteredLine(from, to, RouteWidth * 1.25f, new Color(20, 35, 55) * 0.6f);
+            DrawCenteredLine(from, to, RouteWidth * 0.65f, new Color(120, 235, 255) * 0.65f);
         }
+        if (_selectedExplorer is not null)
+            DrawRing(HexLayout.ToWorld(_selectedExplorer), 0.76f, Color.Yellow, 0.95f);
+    }
+
+    private void DrawCenteredLine(Vector2 from, Vector2 to, float thickness, Color color)
+    {
+        Vector2 direction = to - from;
+        if (direction == Vector2.Zero) return;
+        Vector2 normal = Vector2.Normalize(new Vector2(-direction.Y, direction.X));
+        DrawLine(from - normal * (thickness / 2f), to - normal * (thickness / 2f), thickness, color);
+    }
+
+    private void DrawPieces()
+    {
+        if (_snapshot is null) return;
 
         foreach (var player in _snapshot.Players)
         {
@@ -1035,25 +1148,18 @@ public partial class MapScreen
             foreach (var camp in player.Camps)
             {
                 Vector2 position = WorldPosition(camp);
-                DrawDisc(position, 0.46f, PieceOutline);
-                DrawDisc(position, 0.36f, color);
-                if (isCurrent)
-                    DrawDisc(position, 0.14f, PieceOutline);
+                DrawCamp(position, color, isCurrent);
             }
 
             foreach (var explorer in player.Explorers)
             {
                 if (IsExplorerAnimating(player.Id, explorer)) continue;
                 Vector2 position = WorldPosition(explorer);
-                DrawDiamond(position, 0.5f, PieceOutline);
-                DrawDiamond(position, 0.38f, color);
+                DrawExplorer(position, color, isCurrent);
             }
         }
 
         DrawExplorerAnimations();
-
-        if (_selectedExplorer is not null)
-            DrawDisc(HexLayout.ToWorld(_selectedExplorer), 0.88f, Color.Yellow * 0.8f);
     }
 
     private static readonly Color PieceOutline = new(22, 19, 16);

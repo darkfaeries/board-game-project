@@ -245,6 +245,7 @@ partial class GameHub : Hub
         }
 
         int diceRoll;
+        ResourceProduction? production = null;
         object? sevenRolled = null;
         lock (session.Gate)
         {
@@ -300,7 +301,7 @@ partial class GameHub : Hub
                 };
             }
             else
-                _playerService.DistributeHexResources(session, diceRoll);
+                production = _playerService.DistributeHexResources(session, diceRoll);
         }
 
         if (sevenRolled != null)
@@ -310,6 +311,7 @@ partial class GameHub : Hub
         {
             PlayerId = playerId,
             DiceRoll = diceRoll,
+            Production = production,
         });
     }
 

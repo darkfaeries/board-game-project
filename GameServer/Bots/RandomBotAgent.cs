@@ -233,6 +233,7 @@ public sealed class RandomBotAgent(Guid playerId, Random? random = null)
 
                     _rolledTurn = state.TurnNumber;
 
+                    ResourceProduction? production = null;
                     if (roll == 7)
                     {
                         game.OnSevenRolled(session);
@@ -241,8 +242,8 @@ public sealed class RandomBotAgent(Guid playerId, Random? random = null)
                                 DecisionType = d.GetType().Name,
                                 RequiredCount = d is DiscardResourcesDecision item ? item.RequiredCount : 0 }).ToArray() });
                     }
-                    else players.DistributeHexResources(session, roll);
-                    Emit("RollPhaseCompleted", new { PlayerId, DiceRoll = roll });
+                    else production = players.DistributeHexResources(session, roll);
+                    Emit("RollPhaseCompleted", new { PlayerId, DiceRoll = roll, Production = production });
                 }
             }
             else

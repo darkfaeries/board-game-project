@@ -158,8 +158,7 @@ public class MeshBuilder
     }
 }
 
-// A separate textured mesh is used for terrain tiles so paths and markers can
-// continue to use the color-only mesh above.
+// Static textured geometry, grouped by texture (terrain or paths).
 public class TexturedMeshBuilder
 {
     private readonly List<VertexPositionTexture> _vertices = new();
@@ -178,7 +177,17 @@ public class TexturedMeshBuilder
         if (textureWidth <= 0 || textureHeight <= 0)
             throw new ArgumentOutOfRangeException(nameof(textureWidth), "Texture dimensions must be positive.");
 
-        Vector2[] corners = MeshBuilder.RegularPolygon(center, radius, 6, 0f);
+        AddHexagon(center, MeshBuilder.RegularPolygon(center, radius, 6, 0f),
+            textureZoom, textureWidth, textureHeight, cropPosition);
+    }
+
+    // Use lattice corners for board tiles: adjacent hexes then share exactly the
+    // same edge instead of slightly different trigonometric approximations.
+    public void AddHexagon(Vector2 center, IReadOnlyList<Vector2> corners,
+        float textureZoom, int textureWidth, int textureHeight, Vector2 cropPosition)
+    {
+        if (textureZoom <= 0f || textureWidth <= 0 || textureHeight <= 0)
+            throw new ArgumentOutOfRangeException(nameof(textureZoom));
         Vector2 min = new(float.MaxValue);
         Vector2 max = new(float.MinValue);
         foreach (Vector2 corner in corners)
@@ -204,12 +213,34 @@ public class TexturedMeshBuilder
         foreach (Vector2 corner in corners)
             AddVertex(corner, ToUv(corner, min, max, cropWidth, cropHeight, startU, startV));
 
-        for (int i = 0; i < corners.Length; i++)
+        for (int i = 0; i < corners.Count; i++)
         {
             _indices.Add(centerIndex);
             _indices.Add(firstCornerIndex + i);
-            _indices.Add(firstCornerIndex + (i + 1) % corners.Length);
+            _indices.Add(firstCornerIndex + (i + 1) % corners.Count);
         }
+    }
+
+    public void AddPath(Vector2 from, Vector2 to, float width, Rectangle visibleBounds,
+        int textureWidth, int textureHeight)
+    {
+        Vector2 direction = to - from;
+        float length = direction.Length();
+        if (length <= 0f) return;
+        float rotation = MathF.Atan2(direction.Y, direction.X);
+        Vector2 center = (from + to) / 2f;
+        Vector2 along = new(MathF.Cos(rotation), MathF.Sin(rotation));
+        Vector2 normal = new(-along.Y, along.X);
+        // A small overlap hides pinholes at three-way junctions beneath nodes.
+        Vector2 halfLength = along * (length / 2f + width * 0.2f);
+        Vector2 halfWidth = normal * (width / 2f);
+        Vector2 uvMin = new((float)visibleBounds.Left / textureWidth, (float)visibleBounds.Top / textureHeight);
+        Vector2 uvMax = new((float)visibleBounds.Right / textureWidth, (float)visibleBounds.Bottom / textureHeight);
+        int first = AddVertex(center - halfLength - halfWidth, uvMin);
+        AddVertex(center + halfLength - halfWidth, new Vector2(uvMax.X, uvMin.Y));
+        AddVertex(center + halfLength + halfWidth, uvMax);
+        AddVertex(center - halfLength + halfWidth, new Vector2(uvMin.X, uvMax.Y));
+        _indices.AddRange(new[] { first, first + 1, first + 2, first, first + 2, first + 3 });
     }
 
     private int AddVertex(Vector2 position, Vector2 uv)
@@ -237,11 +268,11 @@ public class TexturedMeshBuilder
     public TexturedMesh Build(GraphicsDevice device)
     {
         var vertexBuffer = new VertexBuffer(
-            device, VertexPositionTexture.VertexDeclaration, _vertices.Count, BufferUsage.WriteOnly);
-        vertexBuffer.SetData(_vertices.ToArray());
+            device, VertexPositionTexture.VertexDeclaration, Math.Max(1, _vertices.Count), BufferUsage.WriteOnly);
+        if (_vertices.Count > 0) vertexBuffer.SetData(_vertices.ToArray());
 
-        var indexBuffer = new IndexBuffer(device, IndexElementSize.ThirtyTwoBits, _indices.Count, BufferUsage.WriteOnly);
-        indexBuffer.SetData(_indices.ToArray());
+        var indexBuffer = new IndexBuffer(device, IndexElementSize.ThirtyTwoBits, Math.Max(1, _indices.Count), BufferUsage.WriteOnly);
+        if (_indices.Count > 0) indexBuffer.SetData(_indices.ToArray());
 
         return new TexturedMesh(vertexBuffer, indexBuffer, _indices.Count / 3);
     }

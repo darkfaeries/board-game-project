@@ -67,9 +67,7 @@ public partial class MapScreen
             if (Vector2.DistanceSquared(from, position) > .0001f)
                 DrawLine(from, position, .12f, TradeGold);
 
-            DrawDisc(position, .75f, TradeGold * .45f);
-            DrawDiamond(position, .55f, PieceOutline);
-            DrawDiamond(position, .42f, PlayerColorToXna(player.Color));
+            DrawExplorer(position, PlayerColorToXna(player.Color), player.Id == _snapshot!.CurrentPlayerId);
         }
     }
 
