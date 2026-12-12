@@ -2,14 +2,9 @@ using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
 using Myra;
-using Myra.Graphics2D.UI;
-using Myra.Graphics2D;
-using Myra.Graphics2D.TextureAtlases;
 using System;
 using System.Threading.Tasks;
 using System.Collections.Concurrent;
-using FontStashSharp;
-using System.IO;
 using System.Linq;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -22,25 +17,13 @@ namespace GameClient
         Tutorial
     }
 
-    public class Client : Game
+    public partial class Client : Game
     {
-        private const string JoinPrompt = "Создайте игру или введите код комнаты.";
-
         private GraphicsDeviceManager _graphics;
-        private Desktop _desktop = null!;
         private AppState _appState = AppState.MainMenu;
         private GameClient _networkClient;
 
-        private Button _createButton = null!;
-        private Label _createLabelMain = null!;
-        private Label _createLabelShadow = null!;
-        private Label _statusLabelMain = null!;
-        private Label _statusLabelShadow = null!;
-        private SessionCodeInput _codeInput = null!;
-        private string? _createdRoomCode;
-        private Button _connectButton = null!;
-        private Label _connectLabelMain = null!;
-        private Label _connectLabelShadow = null!;
+        private readonly ConcurrentQueue<Action> _menuUpdates = new();
 
         private bool _isConnected = false;
         private bool _isApplyingClientSizeChanges;
@@ -53,6 +36,7 @@ namespace GameClient
         // Снимок состояния тянем из хаба и применяем на игровом потоке.
         private GameSnapshot? _pendingSnapshot;
         private volatile bool _snapshotDirty;
+        private Task? _snapshotRefresh;
 
         // Чей сейчас ход и какая фаза: сервер сообщает это только событиями.
         private sealed record CurrentPlayerState(Guid? Id);
@@ -70,6 +54,7 @@ namespace GameClient
         private volatile PendingTradeState _pendingTrade = new(null);
         private volatile string? _pendingTradeNotice;
         private readonly ConcurrentQueue<AxialCoords> _pendingTribeCollections = new();
+        private readonly ConcurrentQueue<(string? GameCode, ExplorerMovedEvent Move)> _explorerMoves = new();
 
         private Guid? _myPlayerId;
         private bool _gameStarted;
@@ -100,11 +85,23 @@ namespace GameClient
             // Укажите URL вашего SignalR хаба
             _networkClient = networkClient ?? new GameClient("http://localhost:5285", NullLogger<GameClient>.Instance);
 
-            _networkClient.PlayerCountChanged += (playerCount) =>
+            _networkClient.PlayerCountChanged += _ => _snapshotDirty = true;
+            _networkClient.PlayerReconnected += _ => _snapshotDirty = true;
+            _networkClient.RoomConnectionChanged += (state, error) => _menuUpdates.Enqueue(() =>
             {
-                _statusLabelMain.Text = _statusLabelShadow.Text = $"Подключено, код: {_networkClient.GameCode}, игроков: {playerCount}";
-                _snapshotDirty = true;
-            };
+                if (!_isConnected) return;
+                string message = state switch
+                {
+                    RoomConnectionState.Connected => "Связь с комнатой восстановлена.",
+                    RoomConnectionState.Reconnecting => "Переподключаемся к комнате…",
+                    _ => error ?? "Связь с комнатой потеряна."
+                };
+                if (state == RoomConnectionState.Connected) _snapshotDirty = true;
+                if (_appState == AppState.InGame)
+                    _mapScreen.ShowMessage(message, isError: state == RoomConnectionState.ReconnectRequired);
+                else
+                    SetRoomMessage(message, error is not null);
+            });
 
             // Любое игровое событие означает, что состояние на карте пора обновить.
             _networkClient.GameStarted += value =>
@@ -151,7 +148,11 @@ namespace GameClient
                 _snapshotDirty = true;
             };
             _networkClient.ExplorerCreated += _ => _snapshotDirty = true;
-            _networkClient.ExplorerMoved += _ => _snapshotDirty = true;
+            _networkClient.ExplorerMoved += value =>
+            {
+                _explorerMoves.Enqueue((_networkClient.GameCode, value));
+                _snapshotDirty = true;
+            };
             _networkClient.ExplorerConvertedToCamp += value =>
             {
                 _pendingTribeCollections.Enqueue(value.NodeCoords);
@@ -192,23 +193,19 @@ namespace GameClient
         protected override void LoadContent()
         {
             MyraEnvironment.Game = this;
-            if (OperatingSystem.IsMacOS())
+            bool isMac = OperatingSystem.IsMacOS();
+            MyraEnvironment.DownKeysGetter = down =>
             {
-                // Myra implements editing shortcuts using Control. Accept either Mac modifier.
-                MyraEnvironment.DownKeysGetter = down =>
+                MyraEnvironment.DefaultDownKeysGetter(down);
+                if (isMac)
                 {
-                    MyraEnvironment.DefaultDownKeysGetter(down);
+                    // Myra implements editing shortcuts using Control. Accept Command too.
                     down[(int)Keys.LeftControl] |= down[(int)Keys.LeftWindows];
                     down[(int)Keys.RightControl] |= down[(int)Keys.RightWindows];
-                };
-                MyraEnvironment.MouseInfoGetter = () =>
-                {
-                    var mouse = MyraEnvironment.DefaultMouseInfoGetter();
-                    mouse.Position = WindowPointer.InViewport(GraphicsDevice);
-                    return mouse;
-                };
-            }
-            BuildUI();
+                }
+                if (IsActive) SdlInput.AddLayoutShortcuts(down);
+            };
+            LoadRoomUi();
 
             _mapScreen = new MapScreen(GraphicsDevice, Content);
             _mapScreen.Initialize();
@@ -236,36 +233,13 @@ namespace GameClient
                 () => _networkClient.SubmitTradeDecisionAsync(sourcePlayerId, tradeId, isAccepted), "Не удалось ответить на обмен");
             _mapScreen.TradeWithBankRequested += (offer, resource) => _ = RunMapActionAsync(
                 () => _networkClient.TradeWithBankAsync(offer, resource), "Не удалось обменять ресурсы");
-            _mapScreen.MenuRequested += () => _appState = AppState.MainMenu;
+            _mapScreen.MenuRequested += () => OpenRoomPage(RoomPage.Home);
             _mapScreen.TutorialFinished += () =>
             {
                 _mapScreen.StopTutorial();
-                _appState = AppState.MainMenu;
+                OpenRoomPage(RoomPage.Home);
             };
-            _mapScreen.ReturnToMainMenuRequested += () =>
-            {
-                _appState = AppState.MainMenu;
-                _ = _networkClient.DisconnectAsync();
-                _isConnected = false;
-                _gameStarted = false;
-                _gameStartEventPending = 0;
-                _myPlayerId = null;
-                _pendingSnapshot = null;
-                _snapshotDirty = false;
-                _winner = new WinnerState(null);
-                _gameStatus = new StatusState(GameStatus.WaitingForPlayers);
-                _currentPlayer = new CurrentPlayerState(null);
-                _phaseState = new PhaseState(TurnPhase.Roll, false, null);
-                _pendingDiscards = new PendingDiscardsState(new Dictionary<Guid, int>());
-                _pendingTrade = new PendingTradeState(null);
-                _pendingTradeNotice = null;
-                while (_pendingTribeCollections.TryDequeue(out _)) { }
-                _mapScreen.Reset();
-                _createLabelMain.Text = _createLabelShadow.Text = "Создать игру";
-                _connectLabelMain.Text = _connectLabelShadow.Text = "Подключиться";
-                _statusLabelMain.Text = _statusLabelShadow.Text = JoinPrompt;
-                _statusLabelMain.TextColor = Color.LightCoral;
-            };
+            _mapScreen.ReturnToMainMenuRequested += () => _ = LeaveRoomAsync();
         }
 
         private static TurnPhase NextPhase(TurnPhase phase) => phase switch
@@ -311,307 +285,7 @@ namespace GameClient
             }
         }
 
-        private void BuildUI()
-        {
-            string assetsPath = System.IO.Path.Combine(AppContext.BaseDirectory, "assets");
-
-            string fontPath = System.IO.Path.Combine(assetsPath, "Marmelad-Regular.ttf");
-            if (!File.Exists(fontPath))
-            {
-                string fontsDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
-                if (!string.IsNullOrEmpty(fontsDirectory))
-                {
-                    fontPath = System.IO.Path.Combine(fontsDirectory, "arial.ttf");
-                }
-            }
-
-            byte[] ttfData = File.ReadAllBytes(fontPath);
-            FontSystem fontSystem = new FontSystem();
-            fontSystem.AddFont(ttfData);
-
-            SpriteFontBase regularFont = fontSystem.GetFont(28);
-
-            Texture2D windowTex = Texture2D.FromFile(GraphicsDevice, System.IO.Path.Combine(assetsPath, "window.png"));
-            Texture2D inputTex = Texture2D.FromFile(GraphicsDevice, System.IO.Path.Combine(assetsPath, "input1.png"));
-            Texture2D buttonTex = Texture2D.FromFile(GraphicsDevice, System.IO.Path.Combine(assetsPath, "button.png"));
-            Texture2D textTex = Texture2D.FromFile(GraphicsDevice, System.IO.Path.Combine(assetsPath, "text.png"));
-
-            Texture2D vignetteTex = CreateVignetteTexture(1100, 500, 1.0f);
-            var rootPanel = new Panel();
-            string bgPath = System.IO.Path.Combine(assetsPath, "background_main_menu.jpg");
-            if (File.Exists(bgPath))
-            {
-                Texture2D bgTexture = Texture2D.FromFile(GraphicsDevice, bgPath);
-                rootPanel.Background = new TextureRegion(bgTexture);
-            }
-
-            var mainCardContainer = new Panel
-            {
-                Width = 1400,
-                Height = 900,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-
-            var mainCardShadow = new Image
-            {
-                Renderable = new TextureRegion(windowTex),
-                Color = Color.Black * 0.7f,
-                Left = 15,
-                Top = 15,
-                Width = 1400,
-                Height = 900
-            };
-
-            var mainCard = new Panel
-            {
-                Width = 1400,
-                Height = 900,
-                Background = new TextureRegion(windowTex)
-            };
-
-            var contentStack = new VerticalStackPanel
-            {
-                Spacing = 5,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Top,
-                Padding = new Thickness(0, 140, 0, 0)
-            };
-
-            var titleImage = new Image { Renderable = new TextureRegion(textTex), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Width = 624, Height = 234 };
-
-            var titlePanel = new Panel { Width = 624, Height = 234, HorizontalAlignment = HorizontalAlignment.Center };
-
-            var vignette = new Image
-            {
-                Renderable = new TextureRegion(vignetteTex),
-                Width = 1100,
-                Height = 500,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-
-            var titleShadow = new Image { Renderable = new TextureRegion(textTex), Color = Color.Black * 0.55f, Left = 6, Top = 6, Width = 624, Height = 234 };
-
-            titlePanel.Widgets.Add(vignette);
-            titlePanel.Widgets.Add(titleShadow);
-            titlePanel.Widgets.Add(titleImage);
-
-            titlePanel.Margin = new Thickness(0, 10, 0, 0);
-            contentStack.Widgets.Add(titlePanel);
-
-            var statusContainer = new Panel { Width = 750, Height = 82, HorizontalAlignment = HorizontalAlignment.Center };
-            statusContainer.Margin = new Thickness(0, 0, 0, 0);
-            _statusLabelShadow = new Label { Text = JoinPrompt, TextColor = Color.Black * 0.7f, Wrap = true, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Font = regularFont, Left = 2, Top = 2 };
-            _statusLabelMain = new Label { Text = JoinPrompt, TextColor = Color.LightCoral, Wrap = true, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Font = regularFont };
-            statusContainer.Widgets.Add(_statusLabelShadow);
-            statusContainer.Widgets.Add(_statusLabelMain);
-            contentStack.Widgets.Add(statusContainer);
-
-            var inputPanel = CreateInputField(inputTex, regularFont, 550, 70);
-            inputPanel.Margin = new Thickness(0, -8, 0, 0);
-            contentStack.Widgets.Add(inputPanel);
-
-            const int menuButtonWidth = 300;
-            const int menuButtonHeight = 94;
-
-            var buttonsStack = new VerticalStackPanel
-            {
-                Spacing = 10,
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-
-            var primaryButtonsRow = new HorizontalStackPanel
-            {
-                Spacing = 30,
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-
-            var secondaryButtonsRow = new HorizontalStackPanel
-            {
-                Spacing = 30,
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-
-            var createTextContainer = new Panel { Margin = new Thickness(0, -8, 0, 0) };
-            _createLabelShadow = new Label { Text = "Создать игру", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.Black * 0.7f, Font = regularFont, Left = 2, Top = 2 };
-            _createLabelMain = new Label { Text = "Создать игру", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.White, Font = regularFont };
-            createTextContainer.Widgets.Add(_createLabelShadow);
-            createTextContainer.Widgets.Add(_createLabelMain);
-
-            _createButton = new Button { Content = createTextContainer };
-            StyleAssetButton(_createButton, buttonTex, menuButtonWidth, menuButtonHeight);
-
-            _createButton.TouchDown += (s, e) => { createTextContainer.Left = 4; createTextContainer.Top = 4; };
-            _createButton.TouchUp += (s, e) => { createTextContainer.Left = 0; createTextContainer.Top = 0; };
-            _createButton.TouchLeft += (s, e) => { createTextContainer.Left = 0; createTextContainer.Top = 0; };
-
-            _createButton.Click += (s, a) => OnCreateClicked();
-            primaryButtonsRow.Widgets.Add(WrapWithShadow(_createButton, buttonTex, menuButtonWidth, menuButtonHeight));
-
-            var connectTextContainer = new Panel { Margin = new Thickness(0, -8, 0, 0) };
-            _connectLabelShadow = new Label { Text = "Подключиться", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.Black * 0.7f, Font = regularFont, Left = 2, Top = 2 };
-            _connectLabelMain = new Label { Text = "Подключиться", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.White, Font = regularFont };
-            connectTextContainer.Widgets.Add(_connectLabelShadow);
-            connectTextContainer.Widgets.Add(_connectLabelMain);
-
-            _connectButton = new Button { Content = connectTextContainer };
-            StyleAssetButton(_connectButton, buttonTex, menuButtonWidth, menuButtonHeight);
-
-            _connectButton.TouchDown += (s, e) => { connectTextContainer.Left = 4; connectTextContainer.Top = 4; };
-            _connectButton.TouchUp += (s, e) => { connectTextContainer.Left = 0; connectTextContainer.Top = 0; };
-            _connectButton.TouchLeft += (s, e) => { connectTextContainer.Left = 0; connectTextContainer.Top = 0; };
-
-            _connectButton.Click += (s, a) => OnConnectClicked();
-            primaryButtonsRow.Widgets.Add(WrapWithShadow(_connectButton, buttonTex, menuButtonWidth, menuButtonHeight));
-
-            var tutorialTextContainer = new Panel { Margin = new Thickness(0, -8, 0, 0) };
-            var tutorialLabelShadow = new Label { Text = "Обучение", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.Black * 0.7f, Font = regularFont, Left = 2, Top = 2 };
-            var tutorialLabelMain = new Label { Text = "Обучение", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.White, Font = regularFont };
-            tutorialTextContainer.Widgets.Add(tutorialLabelShadow);
-            tutorialTextContainer.Widgets.Add(tutorialLabelMain);
-
-            var tutorialButton = new Button { Content = tutorialTextContainer };
-            StyleAssetButton(tutorialButton, buttonTex, menuButtonWidth, menuButtonHeight);
-
-            tutorialButton.TouchDown += (s, e) => { tutorialTextContainer.Left = 4; tutorialTextContainer.Top = 4; };
-            tutorialButton.TouchUp += (s, e) => { tutorialTextContainer.Left = 0; tutorialTextContainer.Top = 0; };
-            tutorialButton.TouchLeft += (s, e) => { tutorialTextContainer.Left = 0; tutorialTextContainer.Top = 0; };
-
-            tutorialButton.Click += (s, a) => OnTutorialClicked();
-            secondaryButtonsRow.Widgets.Add(WrapWithShadow(tutorialButton, buttonTex, menuButtonWidth, menuButtonHeight));
-
-            var exitTextContainer = new Panel { Margin = new Thickness(0, -8, 0, 0) };
-            var exitLabelShadow = new Label { Text = "Выйти", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.Black * 0.7f, Font = regularFont, Left = 2, Top = 2 };
-            var exitLabelMain = new Label { Text = "Выйти", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.White, Font = regularFont };
-            exitTextContainer.Widgets.Add(exitLabelShadow);
-            exitTextContainer.Widgets.Add(exitLabelMain);
-
-            var exitButton = new Button { Content = exitTextContainer };
-            StyleAssetButton(exitButton, buttonTex, menuButtonWidth, menuButtonHeight);
-
-            exitButton.TouchDown += (s, e) => { exitTextContainer.Left = 4; exitTextContainer.Top = 4; };
-            exitButton.TouchUp += (s, e) => { exitTextContainer.Left = 0; exitTextContainer.Top = 0; };
-            exitButton.TouchLeft += (s, e) => { exitTextContainer.Left = 0; exitTextContainer.Top = 0; };
-
-            exitButton.Click += (s, a) => Exit();
-            secondaryButtonsRow.Widgets.Add(WrapWithShadow(exitButton, buttonTex, menuButtonWidth, menuButtonHeight));
-
-            buttonsStack.Widgets.Add(primaryButtonsRow);
-            buttonsStack.Widgets.Add(secondaryButtonsRow);
-            contentStack.Widgets.Add(buttonsStack);
-            mainCard.Widgets.Add(contentStack);
-
-            mainCardContainer.Widgets.Add(mainCardShadow);
-            mainCardContainer.Widgets.Add(mainCard);
-            rootPanel.Widgets.Add(mainCardContainer);
-
-            _desktop = new Desktop { Root = rootPanel };
-            _desktop.FocusedKeyboardWidget = _codeInput;
-            _desktop.KeyDown += (_, e) =>
-            {
-                bool shortcut = _desktop.IsKeyDown(Keys.LeftControl) || _desktop.IsKeyDown(Keys.RightControl);
-                bool alt = _desktop.IsKeyDown(Keys.LeftAlt) || _desktop.IsKeyDown(Keys.RightAlt);
-                if (alt) return;
-
-                if (e.Data == Keys.C && shortcut && !_codeInput.IsKeyboardFocused)
-                {
-                    string? code = _isConnected ? _networkClient.GameCode : _codeInput.Text;
-                    if (!string.IsNullOrEmpty(code)) SessionClipboard.TryCopy(code);
-                }
-
-                if (e.Data == Keys.Enter && !shortcut && _codeInput.IsKeyboardFocused && !_isConnected &&
-                    _codeInput.Text.Length == SessionCodeInput.CodeLength && _connectButton.Enabled)
-                    OnConnectClicked();
-            };
-        }
-
-        private Texture2D CreateVignetteTexture(int width, int height, float maxAlpha)
-        {
-            Texture2D tex = new Texture2D(GraphicsDevice, width, height);
-            Color[] data = new Color[width * height];
-            float cx = width / 2f;
-            float cy = height / 2f;
-
-            for (int y = 0; y < height; y++)
-            {
-                for (int x = 0; x < width; x++)
-                {
-                    float dx = (x - cx) / cx;
-                    float dy = (y - cy) / cy;
-                    float dist = (float)Math.Sqrt(dx * dx + dy * dy);
-
-                    float innerRadius = 0.35f;
-                    float t;
-                    if (dist < innerRadius)
-                    {
-                        t = 1f;
-                    }
-                    else
-                    {
-                        t = 1f - (dist - innerRadius) / (1f - innerRadius);
-                        t = MathHelper.Clamp(t, 0f, 1f);
-                        t = t * t * (3f - 2f * t);
-                    }
-
-                    float alpha = t * maxAlpha;
-
-                    int aByte = (int)(alpha * 255);
-                    data[y * width + x] = new Color(0, 0, 0, aByte);
-                }
-            }
-
-            tex.SetData(data);
-            return tex;
-        }
-
-        private Panel CreateInputField(Texture2D inputTex, SpriteFontBase font, int width, int height)
-        {
-            var container = new Panel { Width = width, Height = height, HorizontalAlignment = HorizontalAlignment.Center };
-
-            var shadow = new Image { Renderable = new TextureRegion(inputTex), Color = Color.Black * 0.55f, Left = 6, Top = 6, Width = width, Height = height };
-            var background = new Image { Renderable = new TextureRegion(inputTex), Width = width, Height = height };
-
-            _codeInput = new SessionCodeInput
-            {
-                Text = "",
-                Width = width,
-                Height = height,
-                Font = font,
-                TextColor = Color.White,
-                Background = null,
-                Padding = new Thickness(75, 16)
-            };
-
-            container.Widgets.Add(shadow);
-            container.Widgets.Add(background);
-            container.Widgets.Add(_codeInput);
-
-            return container;
-        }
-
-        private Panel WrapWithShadow(Widget mainWidget, Texture2D tex, int width, int height)
-        {
-            var container = new Panel { Width = width, Height = height, HorizontalAlignment = HorizontalAlignment.Center };
-            var shadow = new Image { Renderable = new TextureRegion(tex), Color = Color.Black * 0.55f, Left = 6, Top = 6, Width = width, Height = height };
-
-            container.Widgets.Add(shadow);
-            container.Widgets.Add(mainWidget);
-
-            return container;
-        }
-
-        private void StyleAssetButton(Button button, Texture2D tex, int width, int height)
-        {
-            button.Width = width;
-            button.Height = height;
-            button.Padding = new Thickness(0);
-            button.Background = new TextureRegion(tex);
-            button.OverBackground = new TextureRegion(tex);
-            button.PressedBackground = new TextureRegion(tex);
-        }
-
-        private void OnClientSizeChanged(object sender, EventArgs e)
+        private void OnClientSizeChanged(object? sender, EventArgs e)
         {
             if (_graphics.IsFullScreen) return;
 
@@ -646,7 +320,7 @@ namespace GameClient
             }
         }
 
-        private void OnKeyDown(object sender, InputKeyEventArgs e)
+        private void OnKeyDown(object? sender, InputKeyEventArgs e)
         {
             bool altEnter = (e.Key == Keys.Enter &&
                              (Keyboard.GetState().IsKeyDown(Keys.LeftAlt) ||
@@ -684,139 +358,23 @@ namespace GameClient
             _graphics.ApplyChanges();
         }
 
-        private void OnTutorialClicked()
+        private void OpenTutorial()
         {
+            _roomsRequest?.Cancel();
+            _roomsRequest = null;
+            _roomDesktop.FocusedKeyboardWidget = null;
             _mapScreen.StartTutorial();
             _appState = AppState.Tutorial;
         }
-
-        private async void OnCreateClicked()
-        {
-            if (_isConnected)
-            {
-                if (_gameStarted)
-                {
-                    _appState = AppState.InGame;
-                    return;
-                }
-                _createButton.Enabled = false;
-                var start = await _networkClient.StartGameAsync();
-                _createButton.Enabled = true;
-
-                if (!start.Ok)
-                {
-                    _statusLabelMain.Text = _statusLabelShadow.Text = start.Error ?? "Не удалось начать игру";
-                    _statusLabelMain.TextColor = Color.LightCoral;
-                }
-                return;
-            }
-
-            _createLabelMain.Text = _createLabelShadow.Text = "Создаём игру…";
-            _createButton.Enabled = false;
-            _connectButton.Enabled = false;
-
-            var auth = await _networkClient.AuthenticateGuestAsync(_playerName);
-            if (!auth.Ok)
-            {
-                _statusLabelMain.Text = _statusLabelShadow.Text = auth.Error ?? "Ошибка авторизации";
-                _statusLabelMain.TextColor = Color.LightCoral;
-                _createLabelMain.Text = _createLabelShadow.Text = "Создать игру";
-                _createButton.Enabled = true;
-                _connectButton.Enabled = true;
-                return;
-            }
-
-            var result = await _networkClient.CreateAsync();
-
-            if (result.IsSuccess)
-            {
-                string code = result.Data ?? string.Empty;
-                Interlocked.Exchange(ref _createdRoomCode, code);
-                await ConnectToSessionAsync(code);
-            }
-            else
-            {
-                _statusLabelMain.Text = _statusLabelShadow.Text = result.Data ?? "Ошибка создания игры";
-                _statusLabelMain.TextColor = Color.LightCoral;
-            }
-
-            if (!_isConnected)
-                _createLabelMain.Text = _createLabelShadow.Text = "Создать игру";
-
-            _createButton.Enabled = true;
-            _connectButton.Enabled = true;
-        }
-
-        private async void OnConnectClicked()
-        {
-            if (_isConnected)
-            {
-                _connectLabelMain.Text = _connectLabelShadow.Text = "Отключаемся…";
-                _connectButton.Enabled = false;
-                await Disconnect();
-                _connectButton.Enabled = true;
-                return;
-            }
-
-            string inputCode = _codeInput.Text;
-            if (string.IsNullOrWhiteSpace(inputCode)) return;
-
-            await ConnectToSessionAsync(inputCode);
-        }
-
-        private async Task ConnectToSessionAsync(string gameCode)
-        {
-            _connectLabelMain.Text = _connectLabelShadow.Text = "Подключаемся…";
-            _connectButton.Enabled = false;
-
-            var result = await _networkClient.ConnectAsync(gameCode, _playerName);
-
-            if (result.IsSuccess)
-            {
-                _isConnected = true;
-                _snapshotDirty = true;
-                _statusLabelMain.Text = _statusLabelShadow.Text = $"Успешно подключено к игре: {gameCode}!";
-                _statusLabelMain.TextColor = Color.LightGreen;
-                _createLabelMain.Text = _createLabelShadow.Text = "Начать игру";
-                _connectLabelMain.Text = _connectLabelShadow.Text = "Отключиться";
-            }
-            else
-            {
-                _statusLabelMain.Text = _statusLabelShadow.Text = result.Error ?? "Не удалось подключиться к игре";
-                _statusLabelMain.TextColor = Color.LightCoral;
-                _createLabelMain.Text = _createLabelShadow.Text = "Создать игру";
-                _connectLabelMain.Text = _connectLabelShadow.Text = "Подключиться";
-            }
-
-            _connectButton.Enabled = true;
-        }
-
-        private async Task Disconnect()
-        {
-            await _networkClient.DisconnectAsync();
-            _isConnected = false;
-            _gameStarted = false;
-            _mapScreen.Reset();
-            _pendingSnapshot = null;
-            _snapshotDirty = false;
-            _statusLabelMain.Text = _statusLabelShadow.Text = JoinPrompt;
-            _statusLabelMain.TextColor = Color.LightCoral;
-            _createLabelMain.Text = _createLabelShadow.Text = "Создать игру";
-            _connectLabelMain.Text = _connectLabelShadow.Text = "Подключиться";
-        }
-
         protected override void Update(GameTime gameTime)
         {
-            if (Interlocked.Exchange(ref _createdRoomCode, null) is { } code)
-                _codeInput.SetRoomCode(code);
-
-            if (System.Threading.Interlocked.Exchange(ref _gameStartEventPending, 0) == 1)
+            while (_menuUpdates.TryDequeue(out var update)) update();
+            if (Interlocked.Exchange(ref _gameStartEventPending, 0) == 1)
             {
                 if (_mapScreen.IsTutorialActive)
                     _mapScreen.StopTutorial();
                 _gameStarted = true;
-                _createLabelMain.Text = _createLabelShadow.Text = "Продолжить";
-                _appState = AppState.InGame;
+                ShowGame();
             }
 
             if (_appState != AppState.Tutorial)
@@ -828,7 +386,7 @@ namespace GameClient
 
                 if (GamePad.GetState(PlayerIndex.One).Buttons.Back == ButtonState.Pressed || Keyboard.GetState().IsKeyDown(Keys.Escape))
                 {
-                    _appState = AppState.MainMenu;
+                    OpenRoomPage(RoomPage.Home);
                 }
             }
             else if (_appState == AppState.Tutorial)
@@ -852,27 +410,36 @@ namespace GameClient
             if (_pendingSnapshot is { } snapshot)
             {
                 _pendingSnapshot = null;
-                _mapScreen.ApplySnapshot(snapshot);
+                if (snapshot.GameCode == _networkClient.GameCode && _isConnected)
+                {
+                    _mapScreen.ApplySnapshot(snapshot);
+                    UpdateRoomRoster(snapshot);
+                }
             }
 
-            if (!_snapshotDirty) return;
+            while (_explorerMoves.TryDequeue(out var move))
+                if (move.GameCode == _networkClient.GameCode)
+                    _mapScreen.ApplyExplorerMove(move.Move);
+
+            if (!_snapshotDirty || _snapshotRefresh is { IsCompleted: false }) return;
 
             _snapshotDirty = false;
-            _ = RefreshSnapshotAsync();
+            _snapshotRefresh = RefreshSnapshotAsync();
         }
 
         private async Task RefreshSnapshotAsync()
         {
             try
             {
+                var gameCode = _networkClient.GameCode;
                 var snapshot = await _networkClient.GetSnapshotAsync();
-                if (snapshot is null) return;
+                if (snapshot is null || gameCode != _networkClient.GameCode) return;
 
                 // Свой id ищем по уникальному имени, которое клиент отправляет при входе.
                 snapshot.YouPlayerId = snapshot.Players
                     .FirstOrDefault(player => player.Name == _networkClient.AuthenticatedUsername)?.Id;
                 _myPlayerId = snapshot.YouPlayerId;
-                snapshot.GameCode = _networkClient.GameCode;
+                snapshot.GameCode = gameCode;
 
                 snapshot.CurrentPlayerId = _currentPlayer.Id;
                 snapshot.Status = _gameStatus.Status;
@@ -960,8 +527,7 @@ namespace GameClient
         {
             if (_appState == AppState.MainMenu)
             {
-                GraphicsDevice.Clear(new Color(25, 25, 25));
-                _desktop.Render();
+                DrawRoomUi();
             }
             else if (_appState is AppState.InGame or AppState.Tutorial)
             {

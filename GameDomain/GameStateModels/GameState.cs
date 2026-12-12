@@ -23,6 +23,7 @@ public class GameState
     public List<PendingDecision> PendingDecisions { get; set; } = new();
     public Guid[] SetupPlayerOrder { get; set; } = Array.Empty<Guid>();
     public int CompletedSetupPlacementsCount { get; set; }
+    public ExplorerMoveState? PendingExplorerMove { get; set; }
 
     public GameState(BoardState board)
     {
@@ -36,7 +37,6 @@ public class GameState
 
         return Players.Single(player => player.Id == CurrentPlayerId.Value);
     }
-
 
     public Player? GetPlayer(Guid playerId) =>
         Players.FirstOrDefault(player => player.Id == playerId);

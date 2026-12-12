@@ -96,6 +96,8 @@ public partial class MapScreen
         _tradeRequest.Clear();
         _discardSelection.Clear();
         _collectedTribeNodes.Clear();
+        _collectedExplorationPaths.Clear();
+        _explorerAnimations.Clear();
         _tribeCounterPlayerCount = null;
         _bankResourceToGet = ResourceType.Meat;
         Busy = false;
@@ -340,6 +342,7 @@ public partial class MapScreen
 
     public void Update(GameTime gameTime, bool windowActive)
     {
+        UpdateExplorerAnimations((float)gameTime.ElapsedGameTime.TotalSeconds);
         if (_tutorialActive)
         {
             UpdateTutorial(gameTime, windowActive);
@@ -524,9 +527,6 @@ public partial class MapScreen
         ProgressType.Clothing => "Одежда",
         _ => progressType.ToString(),
     };
-
-    private static string ProgressCostLabel((ResourceType Resource, int Amount)[] cost) =>
-        string.Join(", ", cost.Select(item => $"{ResourceName(item.Resource)} {item.Amount}"));
 
     private bool CanConfirmMove => _boardActionMode == BoardActionMode.MoveExplorer && _selectedRoute.Count > 1;
 
@@ -827,9 +827,9 @@ public partial class MapScreen
                 ShowMessage("Выберите игрока для обмена.");
                 return;
             }
-            if (offer.Count == 0 || request.Count == 0)
+            if (request.Count == 0)
             {
-                ShowMessage("Выберите, что отдаёте и что просите в обмен.");
+                ShowMessage("Выберите ресурсы, которые хотите попросить.");
                 return;
             }
             if (offer.Keys.Any(request.ContainsKey))
@@ -886,6 +886,7 @@ public partial class MapScreen
         foreach (var hex in _board.Hexes.Values)
             DrawNumberToken(hex);
         DrawHoveredActionTarget();
+        DrawExplorationCounters();
         DrawPieces();
         _spriteBatch.End();
 
@@ -915,6 +916,11 @@ public partial class MapScreen
         {
             _pointerPressOrigin = null;
             _collectedTribeNodes.Clear();
+            if (_snapshot is not null)
+            {
+                _collectedExplorationPaths.Clear();
+                _explorerAnimations.Clear();
+            }
             _tribeCounterPlayerCount = null;
         }
 
@@ -1019,11 +1025,14 @@ public partial class MapScreen
 
             foreach (var explorer in player.Explorers)
             {
+                if (IsExplorerAnimating(player.Id, explorer)) continue;
                 Vector2 position = WorldPosition(explorer);
                 DrawDiamond(position, 0.5f, PieceOutline);
                 DrawDiamond(position, 0.38f, color);
             }
         }
+
+        DrawExplorerAnimations();
 
         if (_selectedExplorer is not null)
             DrawDisc(HexLayout.ToWorld(_selectedExplorer), 0.88f, Color.Yellow * 0.8f);

@@ -66,8 +66,16 @@ builder.Services.AddTransient<IBoardService>(serviceProvider =>
 builder.Services.AddTransient<ITurnService, TurnService>();
 builder.Services.AddTransient<IPlayerService, PlayerService>();
 builder.Services.AddTransient<IGameService, GameService>();
+builder.Services.AddSingleton<BotRegistry>();
+builder.Services.AddHostedService<BotWorker>();
 builder.Services.AddTransient<IRepository<User>, UserRepository>();
 builder.Services.AddSignalR();
+
+builder.Services.AddScoped<IFriendshipStore, EfFriendshipStore>();
+builder.Services.AddScoped<IFriendService, FriendService>();
+
+builder.Services.AddScoped<IFriendNotifier, FriendNotifier>(); 
+builder.Services.AddSingleton<IPresenceService, PresenceService>();
 
 builder.Services.AddDbContext<UserDbContext>(options =>
     DatabaseConfigurator.Configure(options, builder.Configuration));

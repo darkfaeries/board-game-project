@@ -45,7 +45,7 @@ public partial class MapScreen
     private bool CanSubmitOffer(PlayerSnapshot? target)
     {
         if (!CanTrade || HasPendingTrade || _snapshot?.You is not { } me ||
-            _tradeOffer.Count == 0 || _tradeOffer.Any(p => p.Value > me.Resource(p.Key))) return false;
+            _tradeOffer.Any(p => p.Value > me.Resource(p.Key))) return false;
         if (_tradeMode == TradeMode.Bank) return _tradeOffer.Count == 3;
         return target != null && _tradeRequest.Count > 0 &&
             _tradeRequest.All(p => p.Value <= target.Resource(p.Key) && !_tradeOffer.ContainsKey(p.Key));
@@ -124,7 +124,10 @@ public partial class MapScreen
         var target = partners.FirstOrDefault(p => p.Id == _tradeTargetId);
         bool bank = _tradeMode == TradeMode.Bank;
         var mouse = HudMouse;
-        Art("barter-panel", TradeRect(0, 0, 1254, 1254));
+        Art("action-dialog-frame", TradeRect(0, 0, 1254, 1254));
+        var interior = new Rectangle(54, 54, 1146, 1146);
+        _spriteBatch.Draw(_art["barter-panel"], TradeRect(interior.X, interior.Y, interior.Width, interior.Height),
+            interior, Color.White);
         CenteredLabel("Торговля", TradeRect(436, 50, 382, 79), 64);
         foreach (var mode in Enum.GetValues<TradeMode>())
         {
@@ -199,23 +202,38 @@ public partial class MapScreen
         Art("barter-partner", bounds, selected ? new Color(255, 193, 91) : new Color(152, 150, 145));
         if (bounds.Contains(mouse)) _spriteBatch.Draw(_pixel, bounds, Color.Wheat * .10f);
 
-        int inset = bounds.Height / 9;
+        const int inset = 12;
+        var stock = new Rectangle(bounds.X + inset, bounds.Bottom - 38, bounds.Width - 2 * inset, 28);
+        int contentHeight = stock.Top - bounds.Top - inset - 4;
         Rectangle portrait, name;
         if (bounds.Width < bounds.Height * 5 / 2)
         {
-            int side = bounds.Height * 2 / 5;
+            int side = 42;
             portrait = new Rectangle(bounds.Center.X - side / 2, bounds.Top + inset, side, side);
             name = new Rectangle(bounds.X + inset, portrait.Bottom + 3,
-                bounds.Width - 2 * inset, bounds.Bottom - inset - portrait.Bottom - 3);
+                stock.Width, stock.Top - portrait.Bottom - 7);
         }
         else
         {
-            int side = bounds.Height - 2 * inset;
+            int side = contentHeight;
             portrait = new Rectangle(bounds.X + inset, bounds.Y + inset, side, side);
             name = new Rectangle(portrait.Right + inset, bounds.Y + inset,
-                bounds.Right - portrait.Right - 2 * inset, bounds.Height - 2 * inset);
+                bounds.Right - portrait.Right - 2 * inset, contentHeight);
         }
         Art(Identity(player.Color).Portrait, portrait);
-        CenteredLabel(player.DisplayName.Trim(), name, 36, wrap: true);
+        CenteredLabel(player.DisplayName.Trim(), name, 30, wrap: true);
+
+        _spriteBatch.Draw(_pixel, stock, Color.Black * .42f);
+        _spriteBatch.Draw(_pixel, new Rectangle(stock.X, stock.Y, stock.Width, 1), TradeGold * .50f);
+        const int slotWidth = 52;
+        int slotX = stock.Center.X - Resources.Length * slotWidth / 2;
+        foreach (var (resource, icon) in Resources)
+        {
+            int amount = player.Resource(resource);
+            Art(icon, new Rectangle(slotX + 4, stock.Y + 4, 20, 20), amount > 0 ? Color.White : Color.Gray);
+            CenteredLabel(amount.ToString(), new Rectangle(slotX + 25, stock.Y + 2, 23, 24), 18,
+                amount > 0 ? Ivory : Color.Silver);
+            slotX += slotWidth;
+        }
     }
 }
