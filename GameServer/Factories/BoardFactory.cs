@@ -47,7 +47,7 @@ public class BoardFactory : IBoardFactory
         var map = new MapGenerator().Generate(
             new MapGenerationOptions(56, 20, 1f / 255f), heights,
             _loggerFactory.CreateLogger<MapGenerator>());
-        var board = new BoardBuilder().Build(map, loggerFactory: _loggerFactory);
+        var board = new BoardBuilder().Build(map, loggerFactory: _loggerFactory, earth: true);
         _logger.LogInformation("Generated Earth board with {LandCount} land hexes.", board.Hexes.Count);
         return board;
     }

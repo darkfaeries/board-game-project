@@ -94,12 +94,12 @@ public class CubeCoords
 
     private static List<CubeCoords> neighborsMask = new List<CubeCoords>
     {
-        new CubeCoords(1, 0, -1), // node -> node
-        new CubeCoords(-1, 0, 1), // node -> hex
-        new CubeCoords(-1, 1, 0), // node -> node
-        new CubeCoords(1, -1, 0), // node -> hex
-        new CubeCoords(0, -1, 1), // node -> node
-        new CubeCoords(0, 1, -1)  // node -> hex
+        new CubeCoords(1, 0, -1),
+        new CubeCoords(-1, 0, 1),
+        new CubeCoords(-1, 1, 0),
+        new CubeCoords(1, -1, 0),
+        new CubeCoords(0, -1, 1),
+        new CubeCoords(0, 1, -1)
     };
 
     public List<CubeCoords> HexGetNeighbors()
@@ -112,12 +112,15 @@ public class CubeCoords
         return neighbors;
     }
 
+    private bool IsNode() => (q - r) % 3 != 0;
+
     public List<CubeCoords> NodeGetNodeNeighbors()
     {
         List<CubeCoords> neighbors = new List<CubeCoords>();
         for (int i = 0; i < neighborsMask.Count; ++i)
         {
-            if (i % 2 == 0) neighbors.Add(this + neighborsMask[i]);
+            var neighbor = this + neighborsMask[i];
+            if (neighbor.IsNode()) neighbors.Add(neighbor);
         }
         return neighbors;
     }
@@ -127,13 +130,13 @@ public class CubeCoords
         List<CubeCoords> neighbors = new List<CubeCoords>();
         for (int i = 0; i < neighborsMask.Count; ++i)
         {
-            if (i % 2 == 1) neighbors.Add(this + neighborsMask[i]);
+            var neighbor = this + neighborsMask[i];
+            if (!neighbor.IsNode()) neighbors.Add(neighbor);
         }
         return neighbors;
     }
 }
 
-// helper for neighbor conversion
 
 public static class CoordConversionHelper
 {

@@ -181,14 +181,14 @@ public class PlayerService : IPlayerService
             return (false, $"Node with coordinates ({nodeCoords.q}, {nodeCoords.r}) not found.");
         }
 
-        if (state.Board.IsOccupied(nodeCoords))
+        if (state.Players.Any(p => p.CampPositions.Contains(nodeCoords) || p.ExplorerPositions.Contains(nodeCoords)))
         {
             _logger.LogWarning($"Node with coordinates ({nodeCoords.q}, {nodeCoords.r}) is already occupied.");
             return (false, "Node is already occupied.");
         }
 
         if (!player.CampPositions.Any(camp =>
-                camp.NodeGetNodeNeighbors().Contains(nodeCoords)))
+                camp.NodeGetNodeNeighbors().Contains(nodeCoords) && !state.Board.BlockedPaths.Contains(new Path(camp, nodeCoords))))
         {
             _logger.LogWarning(
                 $"Node with coordinates ({nodeCoords.q}, {nodeCoords.r}) is not adjacent to player {playerId} camp.");
@@ -240,7 +240,7 @@ public class PlayerService : IPlayerService
             return (false, "The explorer cannot move that far with the current food progress.");
         }
 
-        if (state.Board.IsOccupied(targetCoords))
+        if (state.Players.Any(p => p.CampPositions.Contains(targetCoords) || p.ExplorerPositions.Contains(targetCoords)))
         {
             _logger.LogWarning($"Target node ({targetCoords.q}, {targetCoords.r}) is occupied.");
             return (false, "An explorer must finish movement on an empty node.");

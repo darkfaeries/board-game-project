@@ -71,7 +71,9 @@ class GameHub : Hub
         });
     }
 
-    public async Task<string> CreateSession(MapType mapType, int? seed = null)
+    public Task<string> CreateSession() => CreateSessionWithMap(MapType.Classic, null);
+
+    public async Task<string> CreateSessionWithMap(MapType mapType, int? seed)
     {
         if (!Enum.IsDefined(typeof(MapType), mapType))
         {

@@ -83,7 +83,7 @@ public class Game1 : Game
                     (1f, 5f / 6f));
                 var map = new MapGenerator().Generate(
                     EarthMapOptions, croppedHeights, _loggerFactory.CreateLogger<MapGenerator>());
-                _board = new BoardBuilder().Build(map, loggerFactory: _loggerFactory);
+                _board = new BoardBuilder().Build(map, loggerFactory: _loggerFactory, earth: true);
                 _logger.LogInformation("Generated {CellCount} cells from Earth heights.", map.Cells.Count);
                 break;
             }
@@ -125,7 +125,7 @@ public class Game1 : Game
             foreach (var hex in _board.Hexes.Values)
             {
                 Vector2 center = HexLayout.ToWorld(hex.Coords);
-                mb.AddHexagon(center, 1f, TerrainColor(hex.Terrain));
+                AddHexTile(mb, hex);
                 mb.AddHexagonOutline(center, 1f, 0.035f, new Color(45, 55, 50));
             }
 
@@ -140,9 +140,12 @@ public class Game1 : Game
                 mb.AddLine(HexLayout.ToWorld(path.from), HexLayout.ToWorld(path.to), 0.12f, new Color(125, 227, 245));
             }
 
+            foreach (var path in _board.ExplorationPaths.Keys)
+                AddExplorationPath(mb, path);
+
             foreach (var node in _board.Nodes.Values)
             {
-                mb.AddHexagon(HexLayout.ToWorld(node.Coords), 0.08f, new Color(255, 229, 164));
+                AddNode(mb, node);
             }
 
             _logger.LogInformation("Displaying {LandCount} land cells.", _board.Hexes.Count);

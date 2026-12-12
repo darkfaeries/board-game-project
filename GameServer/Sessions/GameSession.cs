@@ -129,6 +129,9 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
             return false;
         }
 
+        foreach (var node in gameState.Board.Nodes.Values)
+            node.HasTribeCounter = gameState.Players.Count == 3 ? node.CanSettle3p : node.CanSettle;
+
         gameState.Status = GameStatus.Setup;
         gameState.CurrentPlayerId = gameState.Players[0].Id;
         gameState.Phase = TurnPhase.Roll;
