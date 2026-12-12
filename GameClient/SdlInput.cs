@@ -41,6 +41,28 @@ internal static class SdlInput
     [DllImport(Sdl, CallingConvention = CallingConvention.Cdecl)]
     private static extern void SDL_free(IntPtr pointer);
 
+    [DllImport(Sdl, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void SDL_GL_GetDrawableSize(IntPtr window, out int width, out int height);
+
+    // SDL window dimensions can be logical points; the GL drawable is in pixels.
+    public static void GetDrawableSize(IntPtr window, out int width, out int height) =>
+        SDL_GL_GetDrawableSize(window, out width, out height);
+
+    public static void SyncDrawableResolution(Microsoft.Xna.Framework.GameWindow window,
+        Microsoft.Xna.Framework.Graphics.GraphicsDevice device)
+    {
+        GetDrawableSize(window.Handle, out int width, out int height);
+        if (width <= 0 || height <= 0) return;
+        var surface = device.PresentationParameters;
+        if (surface.BackBufferWidth == width && surface.BackBufferHeight == height) return;
+        // DesktopGL draws to SDL's default framebuffer. ApplyChanges would also
+        // resize the logical window, which is incorrect when points != pixels.
+        surface.BackBufferWidth = width;
+        surface.BackBufferHeight = height;
+        device.Viewport = new Microsoft.Xna.Framework.Graphics.Viewport(0, 0, width, height);
+        device.ScissorRectangle = new Microsoft.Xna.Framework.Rectangle(0, 0, width, height);
+    }
+
     public static void AddLayoutShortcuts(bool[] down)
     {
         bool control = down[(int)Keys.LeftControl] || down[(int)Keys.RightControl];

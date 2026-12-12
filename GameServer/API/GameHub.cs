@@ -230,6 +230,7 @@ partial class GameHub : Hub
         }
 
         int diceRoll;
+        ResourceProduction? production = null;
         object? sevenRolled = null;
         lock (session.Gate)
         {
@@ -285,7 +286,7 @@ partial class GameHub : Hub
                 };
             }
             else
-                _playerService.DistributeHexResources(session, diceRoll);
+                production = _playerService.DistributeHexResources(session, diceRoll);
         }
 
         if (sevenRolled != null)
@@ -295,6 +296,7 @@ partial class GameHub : Hub
         {
             PlayerId = playerId,
             DiceRoll = diceRoll,
+            Production = production,
         });
     }
 
@@ -875,6 +877,7 @@ partial class GameHub : Hub
     private Guid GetUserIdFromContext()
     {
         var userIdString = Context?.User?.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        _logger.LogWarning($"ID in JWT claims: {userIdString}");
         if (Guid.TryParse(userIdString, out var userId))
         {
             return userId;

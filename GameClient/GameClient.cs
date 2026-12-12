@@ -722,7 +722,7 @@ public class GameClient : IAsyncDisposable
 public sealed record PlayerDto(Guid Id, string Name);
 public sealed record GameStartedEvent(Guid? CurrentPlayerId, TurnPhase CurrentPhase);
 public sealed record TurnChangedEvent(Guid NextPlayerId, string NextPlayerUsername);
-public sealed record RollPhaseCompletedEvent(Guid PlayerId, int DiceRoll);
+public sealed record RollPhaseCompletedEvent(Guid PlayerId, int DiceRoll, ResourceProduction? Production = null);
 public sealed record PlayerTradeRequestedEvent(
     Guid Source,
     Guid Target,

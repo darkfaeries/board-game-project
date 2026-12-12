@@ -25,6 +25,8 @@ public sealed class GameSnapshot
     public bool RollUsed { get; set; }
     public int? TurnNumber { get; set; }
     public int? LastRoll { get; set; }
+    // Transient event metadata, captured before the REST request, never used as game state.
+    public RollPhaseCompletedEvent[] Productions { get; set; } = [];
 
     public PlayerSnapshot? CurrentPlayer =>
         CurrentPlayerId is Guid id ? Players.FirstOrDefault(player => player.Id == id) : null;

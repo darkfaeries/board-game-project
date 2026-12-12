@@ -324,6 +324,7 @@ public partial class Client
         _pendingDiscards = new PendingDiscardsState(new Dictionary<Guid, int>());
         _pendingTribeCollections.Clear();
         _explorerMoves.Clear();
+        _resourceProductions.Clear();
         _roomPlayers = Array.Empty<PlayerSnapshot>();
         _localRoomName = "";
         _mapScreen.Reset();
