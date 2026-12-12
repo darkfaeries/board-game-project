@@ -225,7 +225,7 @@ public partial class Client
 
     private async Task EnterRoomAsync(string? code, bool create)
     {
-        if (_roomBusy || _isConnected || (create && (_privateDraft || _mapDraft != MapChoice.Standard))) return;
+        if (_roomBusy || _isConnected || (create && _privateDraft)) return;
         _roomsRequest?.Cancel();
         _roomsRequest = null;
         string localName = create ? _roomNameDraft.Trim() : "";
@@ -235,7 +235,12 @@ public partial class Client
             if (!auth.Ok) return auth.Error ?? "Не удалось войти в игру.";
             if (create)
             {
-                var created = await _networkClient.CreateSessionAsync();
+                var created = await _networkClient.CreateSessionAsync(_mapDraft switch
+                {
+                    MapChoice.Random => MapType.BySeed,
+                    MapChoice.Earth => MapType.Earth,
+                    _ => MapType.Classic
+                });
                 if (!created.Ok) return created.Error ?? "Не удалось создать комнату.";
                 code = _networkClient.GameCode;
             }

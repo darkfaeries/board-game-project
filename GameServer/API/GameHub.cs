@@ -84,9 +84,16 @@ partial class GameHub : Hub
         });
     }
 
-    public async Task<string> CreateSession()
+    public Task<string> CreateSession() => CreateSessionWithMap(MapType.Classic, null);
+
+    public async Task<string> CreateSessionWithMap(MapType mapType, int? seed)
     {
-        var session = _store.CreateSession();
+        if (!Enum.IsDefined(typeof(MapType), mapType))
+        {
+            _logger.LogError($"Invalid map type: {mapType}");
+            throw new HubException("Invalid map type");
+        }
+        var session = _store.CreateSession(mapType, seed);
 
         await Groups.AddToGroupAsync(Context.ConnectionId, session.Code.ToString());
         return session.Code;
@@ -129,6 +136,14 @@ partial class GameHub : Hub
             NextPlayerId = turnResult.NextPlayer.Id,
             NextPlayerUsername = turnResult.NextPlayer.Name
         });
+    }
+
+    public BoardLayout GetBoardLayout(string code)
+    {
+        var state = _store.GetSession(code)?.GetGameState();
+        if (state?.GetPlayer(GetUserIdFromContext()) == null)
+            throw new HubException("Join the session first.");
+        return BoardLayout.FromBoard(state.Board);
     }
 
     public async Task<int> JoinSession(string code)
@@ -876,8 +891,8 @@ partial class GameHub : Hub
 
     private Guid GetUserIdFromContext()
     {
-        var userIdString = Context?.User?.FindFirstValue(JwtRegisteredClaimNames.Sub);
-        _logger.LogWarning($"ID in JWT claims: {userIdString}");
+        var userIdString = Context?.User?.FindFirstValue(ClaimTypes.NameIdentifier)
+                           ?? Context?.User?.FindFirstValue(JwtRegisteredClaimNames.Sub);
         if (Guid.TryParse(userIdString, out var userId))
         {
             return userId;

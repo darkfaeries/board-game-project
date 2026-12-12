@@ -61,7 +61,7 @@ namespace GameClient
 
         public Client(GameClient? networkClient = null, bool startWindowed = false, int? windowNumber = null)
         {
-            _graphics = new GraphicsDeviceManager(this);
+            _graphics = new GraphicsDeviceManager(this) { GraphicsProfile = GraphicsProfile.HiDef };
             var displayMode = GraphicsAdapter.DefaultAdapter.CurrentDisplayMode;
             // F11/Alt+Enter returns to a usable window instead of opening a
             // 1920x1080 window that may not fit on the current monitor.
@@ -402,7 +402,7 @@ namespace GameClient
                 _pendingSnapshot = null;
                 if (snapshot.GameCode == _networkClient.GameCode && _isConnected)
                 {
-                    _mapScreen.ApplySnapshot(snapshot);
+                    _mapScreen.ApplySnapshot(snapshot, _networkClient.DisplayBoard);
                     UpdateRoomRoster(snapshot);
                 }
             }

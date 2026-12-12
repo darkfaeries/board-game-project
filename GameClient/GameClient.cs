@@ -22,6 +22,7 @@ public class GameClient : IAsyncDisposable
     private string? _accessToken;
     private readonly SemaphoreSlim _authenticationGate = new(1, 1);
 
+    public BoardState? DisplayBoard { get; private set; }
     public string? GameCode { get; private set; }
     public string? AuthenticatedUsername { get; private set; }
     public bool IsSignedInToAccount { get; private set; }
@@ -57,13 +58,13 @@ public class GameClient : IAsyncDisposable
         _logger = logger;
     }
 
-    public async Task<(bool Ok, string? Error)> CreateSessionAsync()
+    public async Task<(bool Ok, string? Error)> CreateSessionAsync(MapType mapType = MapType.Classic, int? seed = null)
     {
         try
         {
             await EnsureConnectedAsync();
 
-            var code = await _hub!.InvokeAsync<string>("CreateSession");
+            var code = await _hub!.InvokeAsync<string>("CreateSessionWithMap", mapType, seed);
             GameCode = code;
             _hasJoinedSession = false;
             return (true, null);
@@ -353,6 +354,7 @@ public class GameClient : IAsyncDisposable
             GameCode = code;
             PlayerCount = players;
             _hasJoinedSession = true;
+            DisplayBoard = (await _hub!.InvokeAsync<BoardLayout>("GetBoardLayout", code)).ToDisplayBoard();
             return (true, null);
         }
         catch (Exception ex)
@@ -444,9 +446,11 @@ public class GameClient : IAsyncDisposable
         try
         {
             await connection.InvokeAsync("ReconnectToSession", code);
+            var board = DisplayBoard ?? (await connection.InvokeAsync<BoardLayout>("GetBoardLayout", code)).ToDisplayBoard();
             if (_hub != connection || !_hasJoinedSession || GameCode != code)
                 return (false, "Вы уже покинули комнату.");
 
+            DisplayBoard = board;
             SetRoomConnection(RoomConnectionState.Connected);
             return (true, null);
         }
@@ -710,6 +714,7 @@ public class GameClient : IAsyncDisposable
 
     private void ClearSession()
     {
+        DisplayBoard = null;
         GameCode = null;
         PlayerCount = 0;
         _hasJoinedSession = false;

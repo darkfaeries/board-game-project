@@ -56,7 +56,7 @@ public class BoardService : IBoardService
 
             foreach (var path in board.ExplorationPaths.Values)
             {
-                if (path.ClothingRequirement > 0 || path.ShelterRequirement > 0)
+                if (path.ExplorationCounter == null && (path.ClothingRequirement > 0 || path.ShelterRequirement > 0))
                     path.ExplorationCounter = counterFactories.Next()();
             }
     }

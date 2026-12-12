@@ -20,6 +20,7 @@ internal sealed class MapRenderComparison : Game
         _directory = System.IO.Path.GetFullPath(directory);
         _graphics = new GraphicsDeviceManager(this)
         {
+            GraphicsProfile = GraphicsProfile.HiDef,
             PreferredBackBufferWidth = 1280,
             PreferredBackBufferHeight = 720,
             SynchronizeWithVerticalRetrace = false
@@ -55,7 +56,7 @@ internal sealed class MapRenderComparison : Game
             snapshot.Players.Add(new PlayerSnapshot { Id = Guid.NewGuid(), Color = color, Name = "Проверка", VictoryPoints = 2 });
         snapshot.YouPlayerId = snapshot.Players[0].Id;
         snapshot.CurrentPlayerId = snapshot.Players[1].Id;
-        _map.ApplySnapshot(snapshot);
+        _map.ApplySnapshot(snapshot, null);
         Microsoft.Xna.Framework.Input.Mouse.SetPosition(10, 450);
         File.WriteAllText(System.IO.Path.Combine(_directory, "measurements.txt"),
             $"Adapter: {GraphicsDevice.Adapter.Description}\nProfile: {GraphicsDevice.GraphicsProfile}\n" +

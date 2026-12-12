@@ -258,7 +258,7 @@ public partial class MapScreen
             }
         }
         _effect.Alpha = 1;
-        _spriteBatch.Begin(samplerState: SamplerState.LinearClamp);
+        _spriteBatch.Begin(rasterizerState: _mapClip, samplerState: SamplerState.LinearClamp);
         foreach (var tile in _productionTiles)
         {
             float alpha = ProductionTileAlpha(tile);
@@ -273,7 +273,7 @@ public partial class MapScreen
             }
         }
         _spriteBatch.End();
-        _graphicsDevice.RasterizerState = RasterizerState.CullNone;
+        _graphicsDevice.RasterizerState = _mapClip;
         _graphicsDevice.DepthStencilState = DepthStencilState.None;
     }
 

@@ -274,10 +274,9 @@ public partial class Client
                 "", "Пароль будет доступен после обновления сервера", false);
 
         string hint = _privateDraft ? "Сервер пока поддерживает только открытые комнаты." :
-            create && _mapDraft != MapChoice.Standard ? "Сервер пока запускает только стандартную карту." :
             "Название комнаты видно только в вашем окне.";
         RoomNotice(root, new Rectangle(343, _privateDraft && create ? 733 : 707, 986, 43), hint);
-        bool canSave = !_roomBusy && !_privateDraft && (!create || _mapDraft == MapChoice.Standard);
+        bool canSave = !_roomBusy && !_privateDraft;
         RoomButton(root, new Rectangle(340, 784, 433, 77), "Отмена", RoomBack, !_roomBusy);
         RoomButton(root, new Rectangle(871, 784, 461, 77), create ? "Создать комнату" : "Сохранить",
             () =>
