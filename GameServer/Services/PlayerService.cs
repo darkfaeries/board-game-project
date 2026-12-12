@@ -189,7 +189,8 @@ public class PlayerService : IPlayerService
             throw new KeyNotFoundException($"Player with ID {playerId} not found.");
         }
 
-        var isWinner = session.CalculateVictoryPoints(playerId);
+        var points = session.CalculateVictoryPoints(playerId);
+        var isWinner = points >= GameConstants.VictoryPointsToWin;
         _logger.LogInformation($"Checked win condition for player {playerId}: {isWinner}.");
         return isWinner;
     }
