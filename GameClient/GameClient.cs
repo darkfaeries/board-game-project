@@ -39,6 +39,7 @@ public class GameClient : IAsyncDisposable
     public event Action<ExplorerConvertedToCampEvent>? ExplorerConvertedToCamp;
     public event Action<ProgressAdvancedEvent>? ProgressAdvanced;
     public event Action<WinnerCheckedEvent>? WinnerChecked;
+    public event Action<AchievementUnlockedEvent>? AchievementUnlocked;
     public event Action<PlayerReconnectedEvent>? PlayerReconnected;
     public event Action<InitialPlacementSubmittedEvent>? InitialPlacementSubmitted;
 
@@ -323,6 +324,9 @@ public class GameClient : IAsyncDisposable
             value => ExplorerConvertedToCamp?.Invoke(value));
         _hub.On<ProgressAdvancedEvent>("ProgressAdvanced", value => ProgressAdvanced?.Invoke(value));
         _hub.On<WinnerCheckedEvent>("WinnerChecked", value => WinnerChecked?.Invoke(value));
+        _hub.On<AchievementUnlockedEvent>(
+            "AchievementUnlocked",
+            value => AchievementUnlocked?.Invoke(value));
         _hub.On<PlayerReconnectedEvent>("PlayerReconnected", value => PlayerReconnected?.Invoke(value));
 
         _hub.On<InitialPlacementSubmittedEvent>(
@@ -456,6 +460,15 @@ public sealed record ExplorerMovedEvent(Guid Id, List<AxialCoords> Route);
 public sealed record ExplorerConvertedToCampEvent(Guid Id, AxialCoords NodeCoords);
 public sealed record ProgressAdvancedEvent(Guid Id, ProgressType ProgressType);
 public sealed record WinnerCheckedEvent(Guid Id);
+public sealed record AchievementUnlockedEvent(
+    string Username,
+    string Code,
+    string Title,
+    string Description,
+    int TargetCount,
+    int CurrentCount,
+    bool IsUnlocked,
+    DateTime? UnlockedAt);
 public sealed record SevenRolledEvent(Guid PlayerId, int DiceRoll, List<PendingDecisionEvent> PendingDecisions);
 public sealed record PendingDecisionEvent(Guid PlayerId, string DecisionType, int RequiredCount);
 public sealed record DiscardResourcesSubmittedEvent(Guid Id);
