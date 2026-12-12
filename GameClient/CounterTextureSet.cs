@@ -14,19 +14,24 @@ internal sealed class CounterTextureSet : IDisposable
     {
         string maskPath = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!,
             System.IO.Path.GetFileNameWithoutExtension(path) + "_Mask.png");
-        foreach (string required in new[] { path, maskPath })
-            if (!File.Exists(required))
-                throw new FileNotFoundException($"Missing game-piece asset: {required}. Copy assets/counters with the client.", required);
+        if (!File.Exists(path))
+            throw new FileNotFoundException($"Missing game-piece asset: {path}. Copy assets/counters with the client.", path);
 
         // Explicit no-op processors: dye straight RGB, then premultiply exactly once.
         using var source = Texture2D.FromFile(device, path, _ => { });
-        using var mask = Texture2D.FromFile(device, maskPath, _ => { });
-        if (mask.Width != source.Width || mask.Height != source.Height)
-            throw new InvalidDataException($"Counter mask must match {path}: {maskPath}.");
         var pixels = new Color[source.Width * source.Height];
-        var weights = new Color[pixels.Length];
         source.GetData(pixels);
-        mask.GetData(weights);
+
+        // A piece without a mask uses its full silhouette, preserving shading and alpha.
+        Color[]? weights = null;
+        if (File.Exists(maskPath))
+        {
+            using var mask = Texture2D.FromFile(device, maskPath, _ => { });
+            if (mask.Width != source.Width || mask.Height != source.Height)
+                throw new InvalidDataException($"Counter mask must match {path}: {maskPath}.");
+            weights = new Color[pixels.Length];
+            mask.GetData(weights);
+        }
         Rectangle bounds = VisibleBounds(pixels, source.Width, source.Height);
         try
         {
@@ -34,7 +39,7 @@ internal sealed class CounterTextureSet : IDisposable
             {
                 var dyed = new Color[pixels.Length];
                 for (int i = 0; i < pixels.Length; i++)
-                    dyed[i] = Dye(pixels[i], weights[i].R, color);
+                    dyed[i] = Dye(pixels[i], weights?[i].R ?? byte.MaxValue, color);
                 _textures.Add(color, CreateTexture(device, dyed, source.Width, bounds));
             }
         }

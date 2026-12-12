@@ -310,10 +310,10 @@ public partial class MapScreen
     {
         var files = new Dictionary<TerrainType, string>
         {
-            [TerrainType.Mountains] = "mountains.png",
-            [TerrainType.Hills] = "hills.png",
-            [TerrainType.Plains] = "plains.png",
-            [TerrainType.Forest] = "forest.png",
+            [TerrainType.Mountains] = "Mountains.png",
+            [TerrainType.Hills] = "Hills.png",
+            [TerrainType.Plains] = "Plains.png",
+            [TerrainType.Forest] = "Forest.png",
         };
         foreach (var (terrain, file) in files)
             _terrainTextures[terrain] = MapTextureProcessor.Load(_graphicsDevice, System.IO.Path.Combine(TileDirectory, file), _renderSettings, false, terrain);
