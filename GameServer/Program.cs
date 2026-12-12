@@ -66,6 +66,8 @@ builder.Services.AddTransient<IBoardService>(serviceProvider =>
 builder.Services.AddTransient<ITurnService, TurnService>();
 builder.Services.AddTransient<IPlayerService, PlayerService>();
 builder.Services.AddTransient<IGameService, GameService>();
+builder.Services.AddSingleton<BotRegistry>();
+builder.Services.AddHostedService<BotWorker>();
 builder.Services.AddTransient<IRepository<User>, UserRepository>();
 builder.Services.AddSignalR();
 
@@ -90,6 +92,8 @@ builder.Services.AddAuthentication(options =>
     options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
 }).AddJwtBearer(options =>
 {
+    options.MapInboundClaims = false;
+
     options.TokenValidationParameters = new TokenValidationParameters()
     {
         ValidateIssuer = true,

@@ -13,7 +13,7 @@ public class GameService : IGameService
         _boardService = boardService;
     }
 
-    public bool StartGame(GameSession session)
+    public bool StartGame(GameSession session) 
     {
         if (session == null)
         {
@@ -34,6 +34,14 @@ public class GameService : IGameService
 
             _boardService.SetupBoard(session, session.GetGameState().Players.Count);
 
+            foreach (var player in session.GetGameState().Players)
+            {
+                _playerService.AddResources(
+                    session,
+                    player.Id,
+                    new Dictionary<ResourceType, int>{ [ResourceType.Meat] = 1 }
+                );
+            }
             return true;
         }
     }
@@ -93,39 +101,34 @@ public class GameService : IGameService
         Guid playerId,
         Dictionary<ResourceType, int> selectedResources)
     {
-        lock (session.Gate)
+        var state = session.GetGameState();
+
+        var decision = state.PendingDecisions
+            .OfType<DiscardResourcesDecision>()
+            .FirstOrDefault(d => d.PlayerId == playerId);
+
+        if (decision == null)
         {
-            var state = session.GetGameState();
-            if (state.PendingExplorerMove != null)
-                return false;
-
-            var decision = state.PendingDecisions
-                .OfType<DiscardResourcesDecision>()
-                .FirstOrDefault(d => d.PlayerId == playerId);
-
-            if (decision == null)
-            {
-                _logger.LogWarning($"Player {playerId} attempted to discard resources without a pending decision.");
-                return false;
-            }
-
-            var selectedCount = selectedResources.Values.Sum();
-
-            if (selectedCount != decision.RequiredCount)
-            {
-                _logger.LogWarning($"Player {playerId} attempted to discard {selectedCount} resources, but {decision.RequiredCount} are required.");
-                return false;
-            }
-
-            _playerService.SpendResources(
-                session,
-                playerId,
-                selectedResources);
-
-            state.PendingDecisions.Remove(decision);
-
-            return true;
+            _logger.LogWarning($"Player {playerId} attempted to discard resources without a pending decision.");
+            return false;
         }
+
+        var selectedCount = selectedResources.Values.Sum();
+
+        if (selectedCount != decision.RequiredCount)
+        {
+            _logger.LogWarning($"Player {playerId} attempted to discard {selectedCount} resources, but {decision.RequiredCount} are required.");
+            return false;
+        }
+
+        _playerService.SpendResources(
+            session,
+            playerId,
+            selectedResources);
+
+        state.PendingDecisions.Remove(decision);
+
+        return true;
     }
 
     public bool SubmitInitialPlacement(GameSession session, Guid playerId, AxialCoords nodeCoords)
@@ -529,6 +532,7 @@ public class GameService : IGameService
             ExplorationCounterId = counter.Id,
             Terrain = counter.Terrain
         });
+
         return true;
     }
 
