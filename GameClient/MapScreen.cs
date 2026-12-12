@@ -907,7 +907,7 @@ public partial class MapScreen
         _graphicsDevice.Clear(new Color(32, 27, 25));
         var viewport = _graphicsDevice.Viewport;
         _spriteBatch.Begin(transformMatrix: HudToScreen, samplerState: SamplerState.LinearClamp);
-        Art("map-background", DesignArea);
+        Art("backdrop", DesignArea);
         _spriteBatch.End();
 
         _effect.Projection = Matrix.CreateOrthographicOffCenter(0, viewport.Width, viewport.Height, 0, 0, 1);
