@@ -166,6 +166,7 @@ public partial class MapScreen
 
     public void UnloadContent()
     {
+        _mapClip.Dispose();
         _boardMesh?.Dispose();
         _pixel?.Dispose();
         _circle?.Dispose();
@@ -347,18 +348,20 @@ public partial class MapScreen
                 _message = null;
         }
 
-        UpdatePointerInput(windowActive ? HudMouse : null, Mouse.GetState().LeftButton == ButtonState.Pressed);
+        UpdatePointerInput(windowActive ? HudMouse : null, Mouse.GetState());
     }
 
     public void ResetPointerInput()
     {
+        _dragPoint = null;
+        _lastWheel = null;
         _pointerReady = false;
         _pointerWasPressed = false;
         _pointerPressOrigin = null;
         _pressedTurnAction = null;
     }
 
-    private void UpdatePointerInput(Point? point, bool pressed)
+    private void UpdatePointerInput(Point? point, MouseState mouse)
     {
         if (point is not { } cursor || !DesignArea.Contains(cursor))
         {
@@ -366,6 +369,8 @@ public partial class MapScreen
             return;
         }
 
+        UpdateCamera(cursor, mouse);
+        bool pressed = mouse.LeftButton == ButtonState.Pressed;
         if (pressed && !_pointerWasPressed)
         {
             _pointerPressOrigin = _pointerReady ? cursor : null;
@@ -513,7 +518,10 @@ public partial class MapScreen
         _ => progressType.ToString(),
     };
 
-    private bool CanConfirmMove => _boardActionMode == BoardActionMode.MoveExplorer && _selectedRoute.Count > 1;
+    private bool HasMoveRoute => _boardActionMode == BoardActionMode.MoveExplorer && _selectedRoute.Count > 1;
+
+    private bool CanConfirmMove => HasMoveRoute && !IsOccupied(_selectedRoute[^1]);
+    private const string ContinueRouteHint = "Через занятый узел можно пройти. Завершите путь на свободном узле.";
 
     private bool HandleBoardActionButtonClick(Point point)
     {
@@ -524,6 +532,7 @@ public partial class MapScreen
                 MoveExplorerRequested?.Invoke(new List<AxialCoords>(_selectedRoute));
                 SelectBoardAction(BoardActionMode.None);
             }
+            else if (HasMoveRoute) ShowMessage(ContinueRouteHint, isError: false);
             else _exploreOpen = !_exploreOpen;
             return true;
         }
@@ -594,7 +603,7 @@ public partial class MapScreen
                     _selectedExplorer = coords;
                     _selectedRoute.Clear();
                     _selectedRoute.Add(coords);
-                    ShowMessage("Выберите соседние свободные узлы по маршруту, затем снова нажмите «Переместить».", isError: false);
+                    ShowMessage("Выбирайте соседние узлы. Последний узел должен быть свободным.", isError: false);
                     return;
                 }
 
@@ -602,7 +611,10 @@ public partial class MapScreen
                 {
                     int routeIndex = _selectedRoute.FindIndex(position => position.Equals(coords));
                     if (routeIndex >= 0 && routeIndex < _selectedRoute.Count - 1)
+                    {
                         _selectedRoute.RemoveRange(routeIndex + 1, _selectedRoute.Count - routeIndex - 1);
+                        ShowRouteHint();
+                    }
                     return;
                 }
 
@@ -611,10 +623,17 @@ public partial class MapScreen
                 else
                 {
                     _selectedRoute.Add(coords);
-                    ShowMessage($"Шагов в маршруте: {_selectedRoute.Count - 1}. Нажмите «Переместить».", isError: false);
+                    ShowRouteHint();
                 }
                 break;
         }
+    }
+
+    private void ShowRouteHint()
+    {
+        if (!HasMoveRoute) ShowMessage("Выберите соседний узел.", isError: false);
+        else if (!CanConfirmMove) ShowMessage(ContinueRouteHint, isError: false);
+        else ShowMessage($"Шагов в маршруте: {_selectedRoute.Count - 1}. Нажмите «Переместить».", isError: false);
     }
 
     private bool HandleInitialPlacementClick(Point screenPoint)
@@ -640,6 +659,7 @@ public partial class MapScreen
 
     private Node? GetNodeAtScreenPoint(Point screenPoint)
     {
+        if (!MapArea.Contains(screenPoint) || _dragPoint != null) return null;
         Matrix inverse = Matrix.Invert(BoardToHud);
         Vector2 worldPoint = Vector2.Transform(new Vector2(screenPoint.X, screenPoint.Y), inverse);
 
@@ -762,8 +782,6 @@ public partial class MapScreen
 
         if (!from.NodeGetNodeNeighbors().Contains(coords))
             error = "Следующий узел маршрута должен быть соседним.";
-        else if (IsOccupied(coords))
-            error = "Узел уже занят.";
         else if (_board.BlockedPaths.Contains(path))
             error = "Этот проход закрыт.";
         else if (!HasResources(player, (ResourceType.Meat, meatCost)))
@@ -858,7 +876,11 @@ public partial class MapScreen
         _textureEffect.Projection = _effect.Projection;
         _textureEffect.World = world;
 
-        _graphicsDevice.RasterizerState = RasterizerState.CullNone;
+        var previousClip = _graphicsDevice.ScissorRectangle;
+        var topLeft = Vector2.Transform(MapArea.Location.ToVector2(), HudToScreen).ToPoint();
+        var bottomRight = Vector2.Transform((MapArea.Location + MapArea.Size).ToVector2(), HudToScreen).ToPoint();
+        _graphicsDevice.ScissorRectangle = new Rectangle(viewport.Bounds.Location + topLeft, bottomRight - topLeft);
+        _graphicsDevice.RasterizerState = _mapClip;
         _graphicsDevice.BlendState = BlendState.Opaque;
         _graphicsDevice.SamplerStates[0] = SamplerState.LinearClamp;
         foreach (var (terrain, mesh) in _terrainMeshes)
@@ -866,7 +888,7 @@ public partial class MapScreen
 
         _boardMesh.Draw(_graphicsDevice, _effect);
 
-        _spriteBatch.Begin(transformMatrix: world, samplerState: SamplerState.LinearClamp);
+        _spriteBatch.Begin(transformMatrix: world, rasterizerState: _mapClip, samplerState: SamplerState.LinearClamp);
         foreach (var hex in _board.Hexes.Values)
             DrawNumberToken(hex);
         DrawHoveredActionTarget();
@@ -874,6 +896,8 @@ public partial class MapScreen
         DrawPieces();
         _spriteBatch.End();
 
+        _graphicsDevice.RasterizerState = RasterizerState.CullNone;
+        _graphicsDevice.ScissorRectangle = previousClip;
         DrawHud();
     }
 
@@ -898,6 +922,9 @@ public partial class MapScreen
     {
         if (board != null && board != _board)
         {
+            ResetPointerInput();
+            _zoom = 1f;
+            _pan = Vector2.Zero;
             _board = board;
             _tribeCounterPlayerCount = null;
             RebuildBoardMesh();

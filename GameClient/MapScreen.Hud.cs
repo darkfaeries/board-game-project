@@ -39,13 +39,67 @@ public partial class MapScreen
         }
     }
 
-    private Matrix BoardToHud
+    private float _zoom = 1f;
+    private Vector2 _pan;
+    private Point? _dragPoint;
+    private int? _lastWheel;
+    private readonly RasterizerState _mapClip = new() { CullMode = CullMode.None, ScissorTestEnable = true };
+
+    private float BoardScale
     {
         get
         {
             var size = _boardMax - _boardMin;
-            float scale = Math.Min(MapArea.Width / size.X, MapArea.Height / size.Y);
-            var offset = MapArea.Center.ToVector2() - (_boardMax + _boardMin) * (scale / 2);
+            return _zoom * Math.Min(MapArea.Width / size.X, MapArea.Height / size.Y);
+        }
+    }
+
+    private void UpdateCamera(Point cursor, MouseState mouse)
+    {
+        int wheel = mouse.ScrollWheelValue;
+        int delta = wheel - (_lastWheel ?? wheel);
+        _lastWheel = wheel;
+        if (IsGameOver || HasIncomingTradeForMe || HasPendingDiscards || _tradeOpen || _exploreOpen)
+        {
+            _dragPoint = null;
+            return;
+        }
+
+        if (mouse.LeftButton == ButtonState.Released)
+        {
+            _dragPoint = null;
+            if (delta == 0 || !MapArea.Contains(cursor)) return;
+
+            float previous = _zoom;
+            _zoom = Math.Clamp(previous * MathF.Pow(1.15f, delta / 120f), 1f, 6f);
+            // Keep the world position under the cursor fixed while scaling.
+            var anchor = cursor.ToVector2() - MapArea.Center.ToVector2();
+            _pan = anchor + (_pan - anchor) * (_zoom / previous);
+        }
+        else
+        {
+            if (_dragPoint == null && _pointerPressOrigin is Point start && MapArea.Contains(start)
+                && Vector2.DistanceSquared(start.ToVector2(), cursor.ToVector2()) >= 36)
+            {
+                _dragPoint = start;
+                _pointerPressOrigin = null; // Dragging must not place a camp on release.
+            }
+            if (_dragPoint is not Point last) return;
+            _pan += (cursor - last).ToVector2();
+            _dragPoint = cursor;
+        }
+
+        var overflow = (_boardMax - _boardMin) * BoardScale - MapArea.Size.ToVector2();
+        var limit = Vector2.Max(Vector2.Zero, overflow / 2);
+        _pan = Vector2.Clamp(_pan, -limit, limit);
+    }
+
+    private Matrix BoardToHud
+    {
+        get
+        {
+            float scale = BoardScale;
+            var offset = MapArea.Center.ToVector2() + _pan - (_boardMax + _boardMin) * (scale / 2);
             return Matrix.CreateScale(scale, scale, 1) * Matrix.CreateTranslation(offset.X, offset.Y, 0);
         }
     }
@@ -204,8 +258,8 @@ public partial class MapScreen
         DrawSidebarFrame();
         CenteredLabel("Ваше племя", new Rectangle(1510, 151, 346, 48), 38);
         if (game.You is { } me) DrawTribe(me, mouse);
-        DrawPaintedButton(ExploreButton, CanConfirmMove ? $"Переместить ({_selectedRoute.Count - 1})" : "Исследовать",
-            CanBuild, _exploreOpen || ExploreButton.Contains(mouse), "explore", fontSize: 32);
+        DrawPaintedButton(ExploreButton, HasMoveRoute ? $"Переместить ({_selectedRoute.Count - 1})" : "Исследовать",
+            CanBuild && (!HasMoveRoute || CanConfirmMove), _exploreOpen || ExploreButton.Contains(mouse), "explore", fontSize: 32);
         DrawPaintedButton(CampButton, "Лагерь", CanBuild, _boardActionMode == BoardActionMode.ConvertToCamp || CampButton.Contains(mouse), "camp", fontSize: 32);
         DrawPaintedButton(TradeButton, "Обмен", CanTrade, _tradeOpen || TradeButton.Contains(mouse), "trade", fontSize: 32);
         bool rollPhase = game.Status == GameStatus.Playing && game.Phase == TurnPhase.Roll && !game.RollUsed;
