@@ -10,11 +10,13 @@ public class UserStats
 
     public int TotalSettlementsBuilt { get; set; }
     public int TotalPathesTraveled { get; set; }
+    public int TotalExplorersBuilt { get; set; }
+    public int TotalHexesExplored { get; set; }
 
-    // public int MeatCollected { get; set; }
-    // public int FlintCollected { get; set; }
-    // public int BoneCollected { get; set; }
-    // public int HideCollected { get; set; }
+    public int TotalMeatCollected { get; set; }
+    public int TotalFlintCollected { get; set; }
+    public int TotalBoneCollected { get; set; }
+    public int TotalHidesCollected { get; set; }
 
     public int TotalTradesCompleted { get; set; }
 

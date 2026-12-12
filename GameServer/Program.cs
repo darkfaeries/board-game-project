@@ -72,6 +72,8 @@ builder.Services.AddTransient<IRepository<UserAchievement>, UserAchievementsRepo
 builder.Services.AddTransient<IRepository<AchievementDefinition>, AchievementDefinitionRepository>();
 builder.Services.AddTransient<IRepository<UserStats>, UserStatsRepository>();
 
+builder.Services.AddScoped<AchievementService>();
+
 builder.Services.AddSignalR();
 
 builder.Services.AddScoped<IFriendshipStore, EfFriendshipStore>();
@@ -81,7 +83,13 @@ builder.Services.AddScoped<IFriendNotifier, FriendNotifier>();
 builder.Services.AddSingleton<IPresenceService, PresenceService>();
 
 builder.Services.AddDbContext<UserDbContext>(options =>
-    DatabaseConfigurator.Configure(options, builder.Configuration));
+    DatabaseConfigurator.Configure(options, builder.Configuration, "Users"));
+builder.Services.AddDbContext<AchievementDefinitionDbContext>(options =>
+    DatabaseConfigurator.Configure(options, builder.Configuration, "AchievementDefinitions"));
+builder.Services.AddDbContext<UserAchievementsDbContext>(options =>
+    DatabaseConfigurator.Configure(options, builder.Configuration, "UserAchievements"));
+builder.Services.AddDbContext<UserStatsDbContext>(options =>
+    DatabaseConfigurator.Configure(options, builder.Configuration, "UserStats"));
 
 builder.Host.UseSerilog((context, services, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration));

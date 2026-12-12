@@ -8,6 +8,10 @@ public class UserDbContext(DbContextOptions<UserDbContext> options) : DbContext(
     public DbSet<Friendship> Friendships { get; set; }
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<User>()
+            .HasIndex(user => user.Username)
+            .IsUnique();
+
         modelBuilder.Entity<Friendship>(e =>
         {
             e.HasKey(f => f.Id);

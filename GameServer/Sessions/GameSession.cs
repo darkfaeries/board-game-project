@@ -3,6 +3,10 @@ namespace GameServer;
 public class GameSession(ILogger<GameSession> logger, GameState gameState) : Session
 {
     public object Gate { get; } = new();
+    public SemaphoreSlim StatsFlushLock { get; } = new(1, 1);
+    public MatchTracker MatchTracker { get; } = new();
+    public bool WinnerRecorded { get; set; }
+    public Guid? WinnerPlayerId { get; set; }
     public string Code { get; } = Guid.NewGuid().ToString("N")[..6].ToUpper();
 
     public bool JoinSession(Player new_player)
