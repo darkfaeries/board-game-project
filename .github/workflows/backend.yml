@@ -36,14 +36,22 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check Six Labors license availability
+        env:
+          SIXLABORS_LICENSE_KEY: ${{ secrets.SIXLABORS_LICENSE_KEY }}
+        run: |
+          if [[ -z "$SIXLABORS_LICENSE_KEY" ]]; then
+            echo "::error::SIXLABORS_LICENSE_KEY is missing or unavailable to this workflow."
+            exit 1
+          fi
       - name: Build and publish immutable commit tag
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
-          SIXLABORS_LICENSE_FILE: ${{ secrets.SIXLABORS_LICENSE_FILE }}
+          SIXLABORS_LICENSE_KEY: ${{ secrets.SIXLABORS_LICENSE_KEY }}
         with:
           secret-envs: |
-            sixlabors_license=SIXLABORS_LICENSE_FILE
+            sixlabors_license=SIXLABORS_LICENSE_KEY
           context: .
           file: GameServer/Dockerfile
           platforms: linux/amd64
