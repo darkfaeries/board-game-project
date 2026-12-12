@@ -66,7 +66,12 @@ builder.Services.AddTransient<IBoardService>(serviceProvider =>
 builder.Services.AddTransient<ITurnService, TurnService>();
 builder.Services.AddTransient<IPlayerService, PlayerService>();
 builder.Services.AddTransient<IGameService, GameService>();
+
 builder.Services.AddTransient<IRepository<User>, UserRepository>();
+builder.Services.AddTransient<IRepository<UserAchievement>, UserAchievementsRepository>();
+builder.Services.AddTransient<IRepository<AchievementDefinition>, AchievementDefinitionRepository>();
+builder.Services.AddTransient<IRepository<UserStats>, UserStatsRepository>();
+
 builder.Services.AddSignalR();
 
 builder.Services.AddScoped<IFriendshipStore, EfFriendshipStore>();
@@ -132,5 +137,8 @@ app.MapControllers();
 app.MapHub<GameHub>("/gamehub");
 
 DatabaseConfigurator.ApplyMigrationsIfPostgres<UserDbContext>(app);
+DatabaseConfigurator.ApplyMigrationsIfPostgres<AchievementDefinitionDbContext>(app);
+DatabaseConfigurator.ApplyMigrationsIfPostgres<UserAchievementsDbContext>(app);
+DatabaseConfigurator.ApplyMigrationsIfPostgres<UserStatsDbContext>(app);
 
 app.Run();
