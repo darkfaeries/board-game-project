@@ -18,7 +18,8 @@ namespace GameClient
     public enum AppState
     {
         MainMenu,
-        InGame
+        InGame,
+        Tutorial
     }
 
     public class Client : Game
@@ -236,6 +237,11 @@ namespace GameClient
             _mapScreen.TradeWithBankRequested += (offer, resource) => _ = RunMapActionAsync(
                 () => _networkClient.TradeWithBankAsync(offer, resource), "Не удалось обменять ресурсы");
             _mapScreen.MenuRequested += () => _appState = AppState.MainMenu;
+            _mapScreen.TutorialFinished += () =>
+            {
+                _mapScreen.StopTutorial();
+                _appState = AppState.MainMenu;
+            };
             _mapScreen.ReturnToMainMenuRequested += () =>
             {
                 _appState = AppState.MainMenu;
@@ -369,7 +375,7 @@ namespace GameClient
                 Spacing = 5,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Top,
-                Padding = new Thickness(0, 180, 0, 0)
+                Padding = new Thickness(0, 140, 0, 0)
             };
 
             var titleImage = new Image { Renderable = new TextureRegion(textTex), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Width = 624, Height = 234 };
@@ -391,10 +397,10 @@ namespace GameClient
             titlePanel.Widgets.Add(titleShadow);
             titlePanel.Widgets.Add(titleImage);
 
-            titlePanel.Margin = new Thickness(0, 15, 0, 0);
+            titlePanel.Margin = new Thickness(0, 10, 0, 0);
             contentStack.Widgets.Add(titlePanel);
 
-            var statusContainer = new Panel { Width = 750, Height = 100, HorizontalAlignment = HorizontalAlignment.Center };
+            var statusContainer = new Panel { Width = 750, Height = 82, HorizontalAlignment = HorizontalAlignment.Center };
             statusContainer.Margin = new Thickness(0, 0, 0, 0);
             _statusLabelShadow = new Label { Text = JoinPrompt, TextColor = Color.Black * 0.7f, Wrap = true, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Font = regularFont, Left = 2, Top = 2 };
             _statusLabelMain = new Label { Text = JoinPrompt, TextColor = Color.LightCoral, Wrap = true, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Font = regularFont };
@@ -403,64 +409,97 @@ namespace GameClient
             contentStack.Widgets.Add(statusContainer);
 
             var inputPanel = CreateInputField(inputTex, regularFont, 550, 70);
-            inputPanel.Margin = new Thickness(0, -10, 0, 0);
+            inputPanel.Margin = new Thickness(0, -8, 0, 0);
             contentStack.Widgets.Add(inputPanel);
 
-            var buttonsPanel = new HorizontalStackPanel
+            const int menuButtonWidth = 300;
+            const int menuButtonHeight = 94;
+
+            var buttonsStack = new VerticalStackPanel
+            {
+                Spacing = 10,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+
+            var primaryButtonsRow = new HorizontalStackPanel
             {
                 Spacing = 30,
                 HorizontalAlignment = HorizontalAlignment.Center
             };
 
-            var createTextContainer = new Panel { Margin = new Thickness(0, -10, 0, 0) };
+            var secondaryButtonsRow = new HorizontalStackPanel
+            {
+                Spacing = 30,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+
+            var createTextContainer = new Panel { Margin = new Thickness(0, -8, 0, 0) };
             _createLabelShadow = new Label { Text = "Создать игру", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.Black * 0.7f, Font = regularFont, Left = 2, Top = 2 };
             _createLabelMain = new Label { Text = "Создать игру", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.White, Font = regularFont };
             createTextContainer.Widgets.Add(_createLabelShadow);
             createTextContainer.Widgets.Add(_createLabelMain);
 
             _createButton = new Button { Content = createTextContainer };
-            StyleAssetButton(_createButton, buttonTex, 300, 110);
+            StyleAssetButton(_createButton, buttonTex, menuButtonWidth, menuButtonHeight);
 
             _createButton.TouchDown += (s, e) => { createTextContainer.Left = 4; createTextContainer.Top = 4; };
             _createButton.TouchUp += (s, e) => { createTextContainer.Left = 0; createTextContainer.Top = 0; };
             _createButton.TouchLeft += (s, e) => { createTextContainer.Left = 0; createTextContainer.Top = 0; };
 
             _createButton.Click += (s, a) => OnCreateClicked();
-            buttonsPanel.Widgets.Add(WrapWithShadow(_createButton, buttonTex, 300, 110));
+            primaryButtonsRow.Widgets.Add(WrapWithShadow(_createButton, buttonTex, menuButtonWidth, menuButtonHeight));
 
-            var connectTextContainer = new Panel { Margin = new Thickness(0, -10, 0, 0) };
+            var connectTextContainer = new Panel { Margin = new Thickness(0, -8, 0, 0) };
             _connectLabelShadow = new Label { Text = "Подключиться", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.Black * 0.7f, Font = regularFont, Left = 2, Top = 2 };
             _connectLabelMain = new Label { Text = "Подключиться", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.White, Font = regularFont };
             connectTextContainer.Widgets.Add(_connectLabelShadow);
             connectTextContainer.Widgets.Add(_connectLabelMain);
 
             _connectButton = new Button { Content = connectTextContainer };
-            StyleAssetButton(_connectButton, buttonTex, 300, 110);
+            StyleAssetButton(_connectButton, buttonTex, menuButtonWidth, menuButtonHeight);
 
             _connectButton.TouchDown += (s, e) => { connectTextContainer.Left = 4; connectTextContainer.Top = 4; };
             _connectButton.TouchUp += (s, e) => { connectTextContainer.Left = 0; connectTextContainer.Top = 0; };
             _connectButton.TouchLeft += (s, e) => { connectTextContainer.Left = 0; connectTextContainer.Top = 0; };
 
             _connectButton.Click += (s, a) => OnConnectClicked();
-            buttonsPanel.Widgets.Add(WrapWithShadow(_connectButton, buttonTex, 300, 110));
+            primaryButtonsRow.Widgets.Add(WrapWithShadow(_connectButton, buttonTex, menuButtonWidth, menuButtonHeight));
 
-            var exitTextContainer = new Panel { Margin = new Thickness(0, -10, 0, 0) };
+            var tutorialTextContainer = new Panel { Margin = new Thickness(0, -8, 0, 0) };
+            var tutorialLabelShadow = new Label { Text = "Обучение", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.Black * 0.7f, Font = regularFont, Left = 2, Top = 2 };
+            var tutorialLabelMain = new Label { Text = "Обучение", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.White, Font = regularFont };
+            tutorialTextContainer.Widgets.Add(tutorialLabelShadow);
+            tutorialTextContainer.Widgets.Add(tutorialLabelMain);
+
+            var tutorialButton = new Button { Content = tutorialTextContainer };
+            StyleAssetButton(tutorialButton, buttonTex, menuButtonWidth, menuButtonHeight);
+
+            tutorialButton.TouchDown += (s, e) => { tutorialTextContainer.Left = 4; tutorialTextContainer.Top = 4; };
+            tutorialButton.TouchUp += (s, e) => { tutorialTextContainer.Left = 0; tutorialTextContainer.Top = 0; };
+            tutorialButton.TouchLeft += (s, e) => { tutorialTextContainer.Left = 0; tutorialTextContainer.Top = 0; };
+
+            tutorialButton.Click += (s, a) => OnTutorialClicked();
+            secondaryButtonsRow.Widgets.Add(WrapWithShadow(tutorialButton, buttonTex, menuButtonWidth, menuButtonHeight));
+
+            var exitTextContainer = new Panel { Margin = new Thickness(0, -8, 0, 0) };
             var exitLabelShadow = new Label { Text = "Выйти", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.Black * 0.7f, Font = regularFont, Left = 2, Top = 2 };
             var exitLabelMain = new Label { Text = "Выйти", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextColor = Color.White, Font = regularFont };
             exitTextContainer.Widgets.Add(exitLabelShadow);
             exitTextContainer.Widgets.Add(exitLabelMain);
 
             var exitButton = new Button { Content = exitTextContainer };
-            StyleAssetButton(exitButton, buttonTex, 300, 110);
+            StyleAssetButton(exitButton, buttonTex, menuButtonWidth, menuButtonHeight);
 
             exitButton.TouchDown += (s, e) => { exitTextContainer.Left = 4; exitTextContainer.Top = 4; };
             exitButton.TouchUp += (s, e) => { exitTextContainer.Left = 0; exitTextContainer.Top = 0; };
             exitButton.TouchLeft += (s, e) => { exitTextContainer.Left = 0; exitTextContainer.Top = 0; };
 
             exitButton.Click += (s, a) => Exit();
-            buttonsPanel.Widgets.Add(WrapWithShadow(exitButton, buttonTex, 300, 110));
+            secondaryButtonsRow.Widgets.Add(WrapWithShadow(exitButton, buttonTex, menuButtonWidth, menuButtonHeight));
 
-            contentStack.Widgets.Add(buttonsPanel);
+            buttonsStack.Widgets.Add(primaryButtonsRow);
+            buttonsStack.Widgets.Add(secondaryButtonsRow);
+            contentStack.Widgets.Add(buttonsStack);
             mainCard.Widgets.Add(contentStack);
 
             mainCardContainer.Widgets.Add(mainCardShadow);
@@ -645,6 +684,12 @@ namespace GameClient
             _graphics.ApplyChanges();
         }
 
+        private void OnTutorialClicked()
+        {
+            _mapScreen.StartTutorial();
+            _appState = AppState.Tutorial;
+        }
+
         private async void OnCreateClicked()
         {
             if (_isConnected)
@@ -767,12 +812,15 @@ namespace GameClient
 
             if (System.Threading.Interlocked.Exchange(ref _gameStartEventPending, 0) == 1)
             {
+                if (_mapScreen.IsTutorialActive)
+                    _mapScreen.StopTutorial();
                 _gameStarted = true;
                 _createLabelMain.Text = _createLabelShadow.Text = "Продолжить";
                 _appState = AppState.InGame;
             }
 
-            PumpSnapshot();
+            if (_appState != AppState.Tutorial)
+                PumpSnapshot();
 
             if (_appState == AppState.InGame)
             {
@@ -782,6 +830,10 @@ namespace GameClient
                 {
                     _appState = AppState.MainMenu;
                 }
+            }
+            else if (_appState == AppState.Tutorial)
+            {
+                _mapScreen.Update(gameTime, IsActive);
             }
             if (_appState == AppState.MainMenu)
                 _mapScreen.ResetPointerInput();
@@ -911,7 +963,7 @@ namespace GameClient
                 GraphicsDevice.Clear(new Color(25, 25, 25));
                 _desktop.Render();
             }
-            else if (_appState == AppState.InGame)
+            else if (_appState is AppState.InGame or AppState.Tutorial)
             {
                 _mapScreen.Draw(gameTime);
             }

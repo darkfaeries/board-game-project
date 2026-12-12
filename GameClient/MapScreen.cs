@@ -79,6 +79,10 @@ public partial class MapScreen
     public void Reset()
     {
         ResetPointerInput();
+        _tutorialActive = false;
+        _tutorialSnapshot = null;
+        _savedLiveSnapshot = null;
+        _savedCollectedTribeNodes = null;
         _exploreOpen = _tradeOpen = false;
         _snapshot = null;
         _message = null;
@@ -336,6 +340,12 @@ public partial class MapScreen
 
     public void Update(GameTime gameTime, bool windowActive)
     {
+        if (_tutorialActive)
+        {
+            UpdateTutorial(gameTime, windowActive);
+            return;
+        }
+
         if (_message is not null)
         {
             _messageSeconds -= (float)gameTime.ElapsedGameTime.TotalSeconds;
@@ -371,9 +381,10 @@ public partial class MapScreen
         {
             // A release after focus or turn changes cannot trigger the newly enabled action.
             bool click = _pointerPressOrigin is { } origin &&
-                         (EndTurnButton.Contains(cursor)
-                             ? _pressedTurnAction is { } action && action == AvailableTurnAction
-                             : !EndTurnButton.Contains(origin));
+                         (_tutorialActive ||
+                          (EndTurnButton.Contains(cursor)
+                              ? _pressedTurnAction is { } action && action == AvailableTurnAction
+                              : !EndTurnButton.Contains(origin)));
             _pointerPressOrigin = null;
             _pressedTurnAction = null;
             _pointerReady = true;
@@ -385,6 +396,11 @@ public partial class MapScreen
 
     private void HandleClick(Point point)
     {
+        if (_tutorialActive)
+        {
+            HandleTutorialClick(point);
+            return;
+        }
         if (IsGameOver)
         {
             if (VictoryMainMenuButtonBounds.Contains(point)) ReturnToMainMenuRequested?.Invoke();
@@ -658,6 +674,7 @@ public partial class MapScreen
 
     private void DrawHoveredActionTarget()
     {
+        if (_tutorialActive) return;
         if (_snapshot?.Status == GameStatus.Setup)
         {
             if (!CanPlaceInitialCamp) return;

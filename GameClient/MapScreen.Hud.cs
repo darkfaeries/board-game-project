@@ -133,7 +133,7 @@ public partial class MapScreen
         string? icon = null, bool amber = false, int fontSize = 24)
     {
         var tint = enabled ? Color.White : new Color(152, 148, 142);
-        if (enabled && highlight && Mouse.GetState().LeftButton == ButtonState.Pressed) tint = Color.LightGray;
+        if (!_tutorialActive && enabled && highlight && Mouse.GetState().LeftButton == ButtonState.Pressed) tint = Color.LightGray;
         Art(amber ? "button-amber" : "button-slate", button, tint);
         if (enabled && highlight) _spriteBatch.Draw(_pixel, button, new Color(255, 194, 99) * 0.12f);
         var box = button;
@@ -167,7 +167,7 @@ public partial class MapScreen
     {
         if (_snapshot is not { } game) return;
         _spriteBatch.Begin(transformMatrix: HudToScreen, samplerState: SamplerState.LinearClamp);
-        var mouse = HudMouse;
+        var mouse = _tutorialActive ? new Point(-1, -1) : HudMouse;
         Art("dock", new Rectangle(22, 18, 450, 88));
         string turn = game.IsMyTurn ? "Ваш ход" : game.CurrentPlayer?.DisplayName ?? "Ожидание";
         Label(turn, new Rectangle(76, 31, 216, 52), 40);
@@ -227,6 +227,7 @@ public partial class MapScreen
         if (HasIncomingTradeForMe) DrawIncomingTradePanel();
         DrawMessage();
         if (IsGameOver) DrawVictoryOverlay();
+        if (_tutorialActive) DrawTutorialOverlay();
         _spriteBatch.End();
     }
 
