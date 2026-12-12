@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Serialization;
 
 
 public class AxialCoords
@@ -28,10 +29,11 @@ public class AxialCoords
         return (q - r) % 3 == 0;
     }
 
-    public AxialCoords(int in_q, int in_r)
+    [JsonConstructor]
+    public AxialCoords(int q, int r)
     {
-        q = in_q;
-        r = in_r;
+        this.q = q;
+        this.r = r;
     }
 
     public AxialCoords(CubeCoords cubeCoords)
@@ -94,12 +96,12 @@ public class CubeCoords
 
     private static List<CubeCoords> neighborsMask = new List<CubeCoords>
     {
-        new CubeCoords(1, 0, -1),
-        new CubeCoords(-1, 0, 1),
-        new CubeCoords(-1, 1, 0),
-        new CubeCoords(1, -1, 0),
-        new CubeCoords(0, -1, 1),
-        new CubeCoords(0, 1, -1)
+        new CubeCoords(1, 0, -1), // node -> node
+        new CubeCoords(-1, 0, 1), // node -> hex
+        new CubeCoords(-1, 1, 0), // node -> node
+        new CubeCoords(1, -1, 0), // node -> hex
+        new CubeCoords(0, -1, 1), // node -> node
+        new CubeCoords(0, 1, -1)  // node -> hex
     };
 
     public List<CubeCoords> HexGetNeighbors()
@@ -112,31 +114,33 @@ public class CubeCoords
         return neighbors;
     }
 
-    private bool IsNode() => (q - r) % 3 != 0;
+    private static int Mod3(int value) => ((value % 3) + 3) % 3;
 
     public List<CubeCoords> NodeGetNodeNeighbors()
     {
+        // На гексагональной решётке узлы бывают двух ориентаций: (q - r) mod 3 == 1 и == 2.
+        int targetParity = Mod3(q - r) == 1 ? 0 : 1;
         List<CubeCoords> neighbors = new List<CubeCoords>();
         for (int i = 0; i < neighborsMask.Count; ++i)
         {
-            var neighbor = this + neighborsMask[i];
-            if (neighbor.IsNode()) neighbors.Add(neighbor);
+            if (i % 2 == targetParity) neighbors.Add(this + neighborsMask[i]);
         }
         return neighbors;
     }
 
     public List<CubeCoords> NodeGetHexNeighbors()
     {
+        int targetParity = Mod3(q - r) == 1 ? 1 : 0;
         List<CubeCoords> neighbors = new List<CubeCoords>();
         for (int i = 0; i < neighborsMask.Count; ++i)
         {
-            var neighbor = this + neighborsMask[i];
-            if (!neighbor.IsNode()) neighbors.Add(neighbor);
+            if (i % 2 == targetParity) neighbors.Add(this + neighborsMask[i]);
         }
         return neighbors;
     }
 }
 
+// helper for neighbor conversion
 
 public static class CoordConversionHelper
 {

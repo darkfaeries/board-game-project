@@ -1,3 +1,4 @@
+using System.Text.Json;
 using GameServer;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -7,6 +8,7 @@ var factory = new BoardFactory(NullLogger<BoardFactory>.Instance,
     new CsvBoardGenerator(NullLogger<CsvBoardGenerator>.Instance),
     new ArrayHeightSource(NullLogger<ArrayHeightSource>.Instance, heights), NullLoggerFactory.Instance);
 
+CheckLayout(factory.GetClassicBoard());
 Check(factory.GetEarthBoard(), "Earth");
 foreach (int seed in new[] { 0, 1, -7, 42, 12345, int.MaxValue })
 {
@@ -29,6 +31,7 @@ static void Require(bool condition, string message)
 
 static void Check(BoardState board, string name)
 {
+    CheckLayout(board);
     Console.WriteLine($"{name}: {board.Hexes.Count} hexes, {board.Nodes.Count} nodes");
     Require(board.Hexes.Values.All(h => h.NumberToken is >= 2 and <= 12 and not 7), "production");
     Require(board.Hexes.Values.Select(h => h.Region).Distinct().Count() == 4, "regions");
@@ -47,7 +50,9 @@ static void Check(BoardState board, string name)
         foreach (var color in Enum.GetValues<PlayerColor>().Take(count))
             state.Players.Add(new Player(Guid.NewGuid(), color.ToString(), color));
         var session = new GameSession(NullLogger<GameSession>.Instance, state);
-        Require(session.InitializeSetup() && board.Nodes.Values.Count(n => n.HasTribeCounter) ==
+        Require(session.InitializeSetup(), "setup");
+        new BoardService("", NullLogger<BoardService>.Instance).SetupBoard(session, count);
+        Require(board.Nodes.Values.Count(n => n.HasTribeCounter) ==
             (count == 3 ? 20 : 32), "player count");
     }
     var roads = board.LandPaths.Concat(board.SeaPaths).ToHashSet();
@@ -67,4 +72,20 @@ static void Check(BoardState board, string name)
         }
     }
     Require(seen.SetEquals(board.Nodes.Keys), "connectivity");
+}
+
+static void CheckLayout(BoardState board)
+{
+    var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    var json = JsonSerializer.Serialize(BoardLayout.FromBoard(board), options);
+    var display = JsonSerializer.Deserialize<BoardLayout>(json, options)!.ToDisplayBoard();
+    Require(display.Hexes.Count == board.Hexes.Count && board.Hexes.All(pair =>
+        display.Hexes[pair.Key].Terrain == pair.Value.Terrain &&
+        display.Hexes[pair.Key].NumberToken == pair.Value.NumberToken), "display hexes");
+    Require(board.Nodes.All(pair => display.Nodes[pair.Key].IsStartSpace == pair.Value.IsStartSpace &&
+        display.Nodes[pair.Key].Tribe == pair.Value.Tribe), "display nodes");
+    Require(display.BlockedPaths.SetEquals(board.BlockedPaths) &&
+        board.ExplorationPaths.All(pair => display.ExplorationPaths[pair.Key].ClothingRequirement ==
+            pair.Value.ClothingRequirement && display.ExplorationPaths[pair.Key].ShelterRequirement ==
+            pair.Value.ShelterRequirement), "display paths");
 }

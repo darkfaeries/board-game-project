@@ -21,6 +21,9 @@ public class GameState
     public BoardState Board { get; }
     public VictoryState Victory { get; set; } = new VictoryState();
     public List<PendingDecision> PendingDecisions { get; set; } = new();
+    public Guid[] SetupPlayerOrder { get; set; } = Array.Empty<Guid>();
+    public int CompletedSetupPlacementsCount { get; set; }
+    public ExplorerMoveState? PendingExplorerMove { get; set; }
 
     public GameState(BoardState board)
     {
@@ -33,12 +36,6 @@ public class GameState
             throw new InvalidOperationException("Current player is not set.");
 
         return Players.Single(player => player.Id == CurrentPlayerId.Value);
-    }
-
-    public int CalculateVictoryPoints(Guid playerId)
-    {
-        // The diagram does not specify the scoring rules.
-        throw new NotImplementedException();
     }
 
     public Player? GetPlayer(Guid playerId) =>

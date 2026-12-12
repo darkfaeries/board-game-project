@@ -129,7 +129,7 @@ internal sealed class BoardSetup(Random random)
             {
                 < 4 => new AdaptationCounter { Color = (AdaptationColor)card },
                 < 12 => new DesertificationCounter { Terrain = (TerrainType)(card % 4) },
-                _ => new EnemyExplorationCounter { EnemyType = (EnemyType)(card % 2) }
+                _ => new EnemyExplorationCounter()
             };
             random.NextBytes(id);
             counter.Id = new Guid(id);

@@ -12,6 +12,9 @@ public class BoardState
     public HashSet<Path> BlockedPaths { get; } = new HashSet<Path>();
     public IReadOnlySet<Path> LandPaths { get; }
     public IReadOnlySet<Path> SeaPaths { get; }
+    // Dict<position, userId>
+    public Dictionary<AxialCoords, Guid> CampPositions { get; set; } = new Dictionary<AxialCoords, Guid>();
+    public Dictionary<AxialCoords, Guid> ExplorerPositions { get; set; } = new Dictionary<AxialCoords, Guid>();
 
     public AxialCoords? NeanderthalPosition { get; set; } = null;
     public AxialCoords? SabertoothTigerPosition { get; set; } = null;
@@ -29,20 +32,6 @@ public class BoardState
         SeaPaths = seaPaths ?? new HashSet<Path>();
     }
 
-    public List<Path> GetAdjacentPaths(AxialCoords nodeCoords)
-    {
-        // TODO today
-        throw new NotImplementedException();
-    }
-
-    public List<Path> GetAdjacentIntersections(AxialCoords nodeCoords)
-    {
-        // TODO today
-        throw new NotImplementedException();
-    }
-
-    public bool IsOccupied(AxialCoords coords)
-    {
-        throw new NotImplementedException();
-    }
+    public bool IsOccupied(AxialCoords coords) =>
+        CampPositions.ContainsKey(coords) || ExplorerPositions.ContainsKey(coords);
 }
