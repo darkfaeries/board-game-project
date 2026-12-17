@@ -221,8 +221,9 @@ public partial class Client
         else if (_ownsRoom)
         {
             RoomButton(root, new Rectangle(236, 731, 360, 89), "Настройки", OpenSettings, !_roomBusy);
-            RoomButton(root, new Rectangle(613, 731, 386, 89), "Добавить бота", () => _ = AddRoomBotAsync(),
-                !_roomBusy && _networkClient.PlayerCount < GameConstants.MaxPlayers);
+            bool canAddBot = !_roomBusy && _networkClient.PlayerCount < GameConstants.MaxPlayers;
+            RoomButton(root, new Rectangle(613, 731, 185, 89), "+ Бот", () => _ = AddRoomBotAsync(), canAddBot);
+            RoomButton(root, new Rectangle(814, 731, 185, 89), "+ ИИ-бот", () => _ = AddRoomBotAsync(true), canAddBot);
             RoomButton(root, new Rectangle(1016, 729, 414, 92), "Начать игру", () => _ = StartRoomGameAsync(),
                 !_roomBusy && _networkClient.PlayerCount >= GameConstants.MinPlayers, true);
         }

@@ -77,7 +77,7 @@ public class GameClient : IAsyncDisposable
     public Task<(bool Ok, string? Error)> StartGameAsync() =>
         InvokeGameMethodAsync("StartGame", false);
 
-    public async Task<(bool Ok, string? Error)> AddBotAsync()
+    public async Task<(bool Ok, string? Error)> AddBotAsync(bool useModel = false)
     {
         if (!_hasJoinedSession ||
             string.IsNullOrWhiteSpace(GameCode) ||
@@ -86,8 +86,9 @@ public class GameClient : IAsyncDisposable
 
         try
         {
+            var kind = useModel ? "?kind=ai" : "";
             using var request = new HttpRequestMessage(HttpMethod.Post,
-                $"{_baseUrl}/api/sessions/{Uri.EscapeDataString(GameCode)}/bots");
+                $"{_baseUrl}/api/sessions/{Uri.EscapeDataString(GameCode)}/bots{kind}");
 
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
 

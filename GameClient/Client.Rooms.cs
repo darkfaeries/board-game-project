@@ -252,13 +252,13 @@ public partial class Client
         });
     }
 
-    private Task AddRoomBotAsync()
+    private Task AddRoomBotAsync(bool useModel = false)
     {
         if (!_ownsRoom || _gameStarted || _networkClient.PlayerCount >= GameConstants.MaxPlayers)
             return Task.CompletedTask;
         return RunRoomRequest("Добавляем бота…", async () =>
         {
-            var result = await _networkClient.AddBotAsync();
+            var result = await _networkClient.AddBotAsync(useModel);
             return result.Ok ? null : result.Error ?? "Не удалось добавить бота.";
         }, () => _snapshotDirty = true);
     }

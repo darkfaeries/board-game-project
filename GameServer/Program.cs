@@ -66,7 +66,17 @@ builder.Services.AddTransient<IBoardService>(serviceProvider =>
 builder.Services.AddTransient<ITurnService, TurnService>();
 builder.Services.AddTransient<IPlayerService, PlayerService>();
 builder.Services.AddTransient<IGameService, GameService>();
-builder.Services.AddSingleton<BotRegistry>();
+builder.Services.AddSingleton<IBotMemoryStore, InMemoryBotMemoryStore>();
+builder.Services.AddSingleton(serviceProvider => new BotRegistry(serviceProvider.GetRequiredService<IBotMemoryStore>(),
+    serviceProvider.GetRequiredService<ILogger<BotRegistry>>(),
+    builder.Configuration.GetValue<bool>("Bots:Memory:Enabled")));
+builder.Services.AddSingleton<ModelRequestBudget>();
+builder.Services.AddHttpClient<IModelBotPolicy, TimewebBotPolicy>()
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    });
 builder.Services.AddHostedService<BotWorker>();
 builder.Services.AddTransient<IRepository<User>, UserRepository>();
 builder.Services.AddSignalR();

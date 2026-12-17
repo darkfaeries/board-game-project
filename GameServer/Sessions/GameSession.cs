@@ -4,6 +4,29 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
 {
     public object Gate { get; } = new();
     public string Code { get; } = Guid.NewGuid().ToString("N")[..6].ToUpper();
+    internal bool IsRemoved { get; private set; }
+    internal event Action<GameSession>? BotsClosed;
+    internal event Action<GameSession, Guid>? PlayerLeft;
+
+    internal void MarkRemoved()
+    {
+        lock (Gate)
+        {
+            if (IsRemoved) return;
+            IsRemoved = true;
+            BotsClosed?.Invoke(this);
+        }
+    }
+
+    internal void Finish()
+    {
+        lock (Gate)
+        {
+            if (gameState.Status == GameStatus.Finished) return;
+            gameState.Status = GameStatus.Finished;
+            BotsClosed?.Invoke(this);
+        }
+    }
 
     public bool JoinSession(Player new_player)
     {
@@ -29,23 +52,24 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
 
     public bool LeaveSession(Guid id)
     {
-        if (!gameState.Players.Any(p => p.Id == id))
+        lock (Gate)
         {
-            logger.LogWarning(
-                $"Failed to remove player from session {Code}: player with id {id} doesn`t exists"
-                );
-            return false;
-        }
+            if (!gameState.Players.Any(p => p.Id == id))
+            {
+                logger.LogWarning(
+                    $"Failed to remove player from session {Code}: player with id {id} doesn`t exists"
+                    );
+                return false;
+            }
 
-        gameState.Players.RemoveAll(p => p.Id == id);
+            gameState.Players.RemoveAll(p => p.Id == id);
+            PlayerLeft?.Invoke(this, id);
 
-        if (gameState.Players.Count == 0)
-        {
-            gameState.CurrentPlayerId = null;
+            if (gameState.Players.Count == 0)
+                gameState.CurrentPlayerId = null;
+
             return true;
         }
-
-        return true;
     }
 
     public void NextPlayer()
@@ -184,6 +208,8 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
             victoryPoints += 2;
         }
 
-        return victoryPoints >= GameConstants.VictoryPointsToWin;
+        var won = victoryPoints >= GameConstants.VictoryPointsToWin;
+        if (won) Finish();
+        return won;
     }
 }

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Microsoft.AspNetCore.SignalR;
 using WebAPI.API;
 
@@ -11,6 +12,9 @@ internal sealed class SessionBotRunner : IAsyncDisposable
     private readonly IServiceScopeFactory _scopes;
     private readonly IHubContext<GameHub> _hub;
     private readonly ILogger<SessionBotRunner> _logger;
+    private readonly IModelBotPolicy _policy;
+    private readonly Dictionary<Guid, (int Turn, int Attempts)> _modelAttempts = new();
+    private readonly HashSet<Guid> _failedAgents = new();
     private readonly CancellationTokenSource _cancellation;
 
     public GameSession Session { get; }
@@ -24,6 +28,7 @@ internal sealed class SessionBotRunner : IAsyncDisposable
         IGameStore store,
         IServiceScopeFactory scopes,
         IHubContext<GameHub> hub,
+        IModelBotPolicy policy,
         ILogger<SessionBotRunner> logger,
         CancellationToken stoppingToken)
     {
@@ -34,6 +39,7 @@ internal sealed class SessionBotRunner : IAsyncDisposable
         _scopes = scopes;
         _hub = hub;
         _logger = logger;
+        _policy = policy;
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         Completion = RunAsync(_cancellation.Token);
     }
@@ -49,6 +55,7 @@ internal sealed class SessionBotRunner : IAsyncDisposable
 
                 foreach (var (id, agent) in Agents)
                 {
+                    if (_failedAgents.Contains(id)) continue;
                     try
                     {
                         if (!CanAct(id)) continue;
@@ -60,18 +67,17 @@ internal sealed class SessionBotRunner : IAsyncDisposable
                             !ReferenceEquals(current, agent)) continue;
 
                         using var scope = _scopes.CreateScope();
-                        var events = agent.Step(Session,
-                            scope.ServiceProvider.GetRequiredService<IGameService>(),
-                            scope.ServiceProvider.GetRequiredService<IPlayerService>(),
-                            scope.ServiceProvider.GetRequiredService<ITurnService>(),
-                            scope.ServiceProvider.GetRequiredService<ILogger<RandomBotAgent>>());
+                        var services = scope.ServiceProvider;
+                        var events = await StepAsync(agent, services.GetRequiredService<IGameService>(),
+                            services.GetRequiredService<IPlayerService>(), services.GetRequiredService<ITurnService>(),
+                            services.GetRequiredService<ILogger<RandomBotAgent>>(), token);
 
                         foreach (var item in events)
                             await _hub.Clients.Group(Session.Code).SendAsync(item.Name, item.Payload, token);
 
                         if (events.Any(e => e.Name == "WinnerChecked"))
                         {
-                            _registry.Forget(Session.Code);
+                            _registry.CompleteSession(Session);
                             return;
                         }
                     }
@@ -83,7 +89,7 @@ internal sealed class SessionBotRunner : IAsyncDisposable
                     {
                         _logger.LogError(ex,
                             "[BOT][{BotId}] Room={RoomCode} Bot stopped after an error", id, Session.Code);
-                        Agents.TryRemove(id, out _);
+                        _failedAgents.Add(id);
                     }
                 }
             }
@@ -95,8 +101,81 @@ internal sealed class SessionBotRunner : IAsyncDisposable
         catch (Exception ex)
         {
             _logger.LogError(ex, "[BOT] Room={RoomCode} Session bot runner stopped after an error", Session.Code);
-            _registry.Forget(Session.Code);
+            // BotWorker may recreate the runner; keep agents and their memory registered.
         }
+    }
+
+    private async Task<IReadOnlyList<BotEvent>> StepAsync(RandomBotAgent agent, IGameService game,
+        IPlayerService players, ITurnService turns, ILogger<RandomBotAgent> logger, CancellationToken token)
+    {
+        BotPlan? plan = null;
+        var localReason = agent.UsesModel ? "model-disabled" : "random-bot";
+        lock (Session.Gate)
+        {
+            if (!CanApply())
+                return Array.Empty<BotEvent>();
+            if (agent.UsesModel && _policy.IsEnabled)
+            {
+                var turn = Session.GetGameState().TurnNumber;
+                var previous = _modelAttempts.GetValueOrDefault(agent.PlayerId);
+                var spent = previous.Turn == turn ? previous.Attempts : 0;
+                localReason = spent >= 4 ? "round-budget" : "forced-or-no-choice";
+                if (spent < 4)
+                {
+                    plan = agent.Preview(Session, game, players, turns, logger);
+                    if (plan is { Choices.Count: > 1 })
+                        _modelAttempts[agent.PlayerId] = (turn, spent + 1);
+                }
+            }
+        }
+
+        bool CanApply() => !token.IsCancellationRequested && IsSessionActive() &&
+            Agents.TryGetValue(agent.PlayerId, out var current) && ReferenceEquals(agent, current) &&
+            CanAct(agent.PlayerId);
+
+        BotStep Apply(BotPlan? expected, int? id, BotModelDecision? decision = null)
+        {
+            lock (Session.Gate)
+                return CanApply() ? agent.Apply(Session, game, players, turns, expected, id, logger, decision)
+                    : new(false, Array.Empty<BotEvent>());
+        }
+
+        if (plan is { Choices.Count: > 1 })
+        {
+            localReason = "selection-not-applied";
+            BotStep? applied = null;
+            try
+            {
+                var result = await GameMcpDecision.RunAsync(plan, _policy, decision =>
+                {
+                    var step = Apply(plan, decision.ActionId, decision);
+                    if (step.Applied)
+                        applied = step;
+                    if (_logger.IsEnabled(LogLevel.Information))
+                        _logger.LogInformation("[BOT_MODEL_DECISION] Room={RoomCode} Bot={BotId} ActionId={ActionId} Action={Action} Applied={Applied} ProposedPlan={ProposedPlan}",
+                            Session.Code, agent.PlayerId, decision.ActionId,
+                            plan.Choices.First(choice => choice.Id == decision.ActionId).Action, step.Applied,
+                            JsonSerializer.Serialize(decision.ProposedStrategy, GameMcpDecision.Json));
+                    return step;
+                }, token);
+                if (result.Applied)
+                    return result.Events;
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                localReason = "decision-error";
+                _logger.LogWarning("MCP decision did not complete ({Failure}); using local policy if still needed.",
+                    ex.GetType().Name);
+            }
+            if (applied is { Applied: true })
+                return applied.Events; // The action committed, but its MCP response may have been lost.
+        }
+
+        token.ThrowIfCancellationRequested();
+        _logger.LogDebug("[BOT_MODEL] Room={RoomCode} Bot={BotId} LocalReason={LocalReason}",
+            Session.Code, agent.PlayerId, localReason);
+        // Recompute current legal actions; don't reuse any stale model selection.
+        return Apply(null, null).Events;
     }
 
     internal bool IsSessionActive()
@@ -108,8 +187,12 @@ internal sealed class SessionBotRunner : IAsyncDisposable
             return false;
 
         lock (Session.Gate)
-            return Session.GetGameState().Status != GameStatus.Finished;
+            return !Session.IsRemoved && Session.GetGameState().Status != GameStatus.Finished && HasHuman(Session, Agents);
     }
+
+    // Called with the session lock. A bot-only room must never continue spending model credits.
+    internal static bool HasHuman(GameSession session, ConcurrentDictionary<Guid, RandomBotAgent> agents) =>
+        session.GetGameState().Players.Any(player => !agents.ContainsKey(player.Id));
 
     private bool CanAct(Guid playerId)
     {

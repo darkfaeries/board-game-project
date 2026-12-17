@@ -8,6 +8,7 @@ internal sealed class BotWorker(
     IGameStore store,
     IServiceScopeFactory scopes,
     IHubContext<GameHub> hub,
+    IModelBotPolicy policy,
     ILoggerFactory loggers
 ) : BackgroundService
 {
@@ -19,6 +20,7 @@ internal sealed class BotWorker(
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
+                registry.Prune(store);
                 var sessions = registry.Sessions.ToDictionary();
                 foreach (var (code, runner) in runners.ToArray())
                 {
@@ -40,13 +42,13 @@ internal sealed class BotWorker(
                     var session = store.GetSession(code);
                     if (session == null)
                     {
-                        registry.Forget(code);
                         continue;
                     }
 
                     lock (session.Gate)
                     {
-                        if (session.GetGameState().Status == GameStatus.Finished || agents.IsEmpty)
+                        if (session.GetGameState().Status == GameStatus.Finished || agents.IsEmpty ||
+                            !SessionBotRunner.HasHuman(session, agents))
                             continue;
                     }
 
@@ -59,6 +61,7 @@ internal sealed class BotWorker(
                             store,
                             scopes,
                             hub,
+                            policy,
                             loggers.CreateLogger<SessionBotRunner>(),
                             stoppingToken));
                     }
