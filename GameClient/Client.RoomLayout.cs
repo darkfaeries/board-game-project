@@ -23,6 +23,7 @@ public partial class Client
     };
 
     private readonly Dictionary<string, Texture2D> _roomArt = new();
+    private Texture2D? _roomVignette;
     private FontSystem _roomFont = null!;
     private string _joinCodeDraft = "";
     private int _roomFilter;
@@ -46,6 +47,29 @@ public partial class Client
                 DefaultColorProcessors.PremultiplyAlpha));
         _roomFont = new FontSystem();
         _roomFont.AddFont(File.ReadAllBytes(System.IO.Path.Combine(assets, "painted/Alegreya-Bold.ttf")));
+        _roomVignette = CreateRoomVignetteTexture(256, 256);
+    }
+
+    private Texture2D CreateRoomVignetteTexture(int width, int height)
+    {
+        var tex = new Texture2D(GraphicsDevice, width, height);
+        var pixels = new Color[width * height];
+        float cx = width / 2f;
+        float cy = height / 2f;
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                float dx = (x + 0.5f - cx) / cx;
+                float dy = (y + 0.5f - cy) / cy;
+                float dist = MathF.Sqrt(dx * dx + dy * dy);
+                float t = MathHelper.Clamp((dist - 0.52f) / 0.85f, 0f, 1f);
+                float alpha = t * t * 0.58f;
+                pixels[y * width + x] = new Color(0f, 0f, 0f, alpha);
+            }
+        }
+        tex.SetData(pixels);
+        return tex;
     }
 
     private void BuildRoomPage()
@@ -54,6 +78,8 @@ public partial class Client
         _roomCodeInput = null;
         _accountLoginInput = _accountPasswordInput = null;
         var root = new Panel { Background = RoomTexture("background") };
+        if (_roomVignette is not null)
+            RoomPlace(root, new Image { Renderable = new TextureRegion(_roomVignette) }, RoomDesign);
         switch (_roomPage)
         {
             case RoomPage.Home: BuildRoomHome(root); break;
@@ -75,7 +101,10 @@ public partial class Client
 
     private void BuildRoomHome(Panel root)
     {
+        RoomShadowImage(root, "frame", new Rectangle(396, 95, 880, 750), spread: 14, offsetY: 14, opacity: 0.42f);
+        RoomShadowImage(root, "frame", new Rectangle(396, 95, 880, 750), spread: 4, offsetY: 6, opacity: 0.48f);
         RoomImage(root, "frame", new Rectangle(396, 95, 880, 750));
+        RoomShadowImage(root, "title", new Rectangle(561, 142, 550, 210), spread: 0, offsetY: 6, opacity: 0.52f, offsetX: 4);
         RoomImage(root, "title", new Rectangle(561, 142, 550, 210));
         if (_isConnected)
         {
@@ -93,7 +122,8 @@ public partial class Client
             RoomButton(root, new Rectangle(556, 474, 560, 84), "Создать комнату", OpenCreate, !_roomBusy);
             RoomButton(root, new Rectangle(556, 567, 560, 84), "Войти по коду", OpenJoin, !_roomBusy);
         }
-        RoomButton(root, new Rectangle(636, 680, 400, 76), "Выйти", Exit, !_roomBusy);
+        RoomButton(root, new Rectangle(556, 676, 272, 78), "Обучение", OpenTutorial, !_roomBusy, size: 34);
+        RoomButton(root, new Rectangle(844, 676, 272, 78), "Выйти", Exit, !_roomBusy, size: 34);
         RoomNotice(root, new Rectangle(440, 768, 792, 46));
     }
 
@@ -311,8 +341,22 @@ public partial class Client
 
     private void RoomFrame(Panel root, Rectangle bounds, string title)
     {
+        RoomShadowImage(root, "frame", bounds, spread: 14, offsetY: 14, opacity: 0.40f);
+        RoomShadowImage(root, "frame", bounds, spread: 4, offsetY: 6, opacity: 0.46f);
         RoomImage(root, "frame", bounds);
-        RoomText(root, title, new Rectangle(bounds.X + 63, bounds.Y + 32, bounds.Width - 126, 87), 65);
+        var titleBox = new Rectangle(bounds.X + 63, bounds.Y + 32, bounds.Width - 126, 87);
+        RoomText(root, title, new Rectangle(titleBox.X + 2, titleBox.Y + 4, titleBox.Width, titleBox.Height), 65, true, Color.Black * 0.65f);
+        RoomText(root, title, titleBox, 65);
+    }
+
+    private void RoomShadowImage(Panel root, string key, Rectangle bounds, int spread, int offsetY, float opacity, int offsetX = 0)
+    {
+        var shadowBounds = new Rectangle(
+            bounds.X - spread + offsetX,
+            bounds.Y - spread + offsetY,
+            bounds.Width + 2 * spread,
+            bounds.Height + 2 * spread);
+        RoomPlace(root, new Image { Renderable = RoomTexture(key), Color = Color.Black * opacity }, shadowBounds);
     }
 
     private void RoomNotice(Panel root, Rectangle bounds, string hint = "")
@@ -327,20 +371,23 @@ public partial class Client
     private void RoomImage(Panel root, string key, Rectangle bounds) =>
         RoomPlace(root, new Image { Renderable = RoomTexture(key) }, bounds);
 
-    private static void RoomRule(Panel root, Rectangle bounds) =>
+    private int S(int value) => Math.Max(1, (int)MathF.Round(value * _roomScale));
+    private int SCoord(int value) => (int)MathF.Round(value * _roomScale);
+
+    private void RoomRule(Panel root, Rectangle bounds) =>
         RoomPlace(root, new Panel { Background = new SolidBrush(RoomGold * .65f) }, bounds);
 
-    private static Panel RoomCard(bool selected = false) => new()
+    private Panel RoomCard(bool selected = false) => new()
     {
         Background = new SolidBrush(RoomSlate),
         Border = new SolidBrush(selected ? RoomGold : RoomLine),
-        BorderThickness = new Thickness(selected ? 3 : 2)
+        BorderThickness = new Thickness(S(selected ? 3 : 2))
     };
 
     private Label MakeRoomLabel(string text, int size, bool center, Color? color) => new()
     {
         Text = text,
-        Font = _roomFont.GetFont(size),
+        Font = _roomFont.GetFont(Math.Max(10f, size * _roomScale)),
         TextColor = color ?? RoomInk,
         TextAlign = center ? FontStashSharp.RichText.TextHorizontalAlignment.Center :
             FontStashSharp.RichText.TextHorizontalAlignment.Left,
@@ -351,7 +398,7 @@ public partial class Client
     {
         var cell = new Panel();
         var label = MakeRoomLabel(text, size, center, color);
-        label.Width = bounds.Width;
+        label.Width = S(bounds.Width);
         label.VerticalAlignment = VerticalAlignment.Center;
         cell.Widgets.Add(label);
         RoomPlace(root, cell, bounds);
@@ -360,11 +407,15 @@ public partial class Client
     private Button RoomButton(Panel root, Rectangle bounds, string text, Action action,
         bool enabled = true, bool primary = false, int size = 38, string? art = null)
     {
-        var brush = RoomTexture(art ?? (primary ? "gold" : "slate"));
+        string key = art ?? (primary ? "gold" : "slate");
+        var brush = RoomTexture(key);
+        RoomShadowImage(root, key, bounds, spread: 2, offsetY: 6, opacity: enabled ? 0.46f : 0.22f, offsetX: 2);
+
         Label? caption = null;
         if (text.Length != 0)
         {
             caption = MakeRoomLabel(text, size, true, primary ? new Color(42, 24, 12) : RoomInk);
+            caption.OverTextColor = primary ? new Color(24, 12, 4) : new Color(255, 245, 220);
             caption.HorizontalAlignment = HorizontalAlignment.Center;
             caption.VerticalAlignment = VerticalAlignment.Center;
         }
@@ -379,6 +430,12 @@ public partial class Client
             Padding = new Thickness(0),
             Content = caption
         };
+        if (enabled)
+        {
+            button.TouchDown += (_, _) => button.Top = SCoord(bounds.Y + 2);
+            button.TouchUp += (_, _) => button.Top = SCoord(bounds.Y);
+            button.TouchLeft += (_, _) => button.Top = SCoord(bounds.Y);
+        }
         button.Click += (_, _) => _menuUpdates.Enqueue(action);
         RoomPlace(root, button, bounds);
         return button;
@@ -387,7 +444,7 @@ public partial class Client
     private T RoomInput<T>(Panel root, T input, Rectangle bounds, string text, string hint, bool enabled, bool centerText = false)
         where T : TextBox
     {
-        input.Font = _roomFont.GetFont(33);
+        input.Font = _roomFont.GetFont(Math.Max(12f, 33 * _roomScale));
         input.Text = text;
         input.HintText = hint;
         input.HintTextEnabled = true;
@@ -397,11 +454,12 @@ public partial class Client
         input.DisabledTextColor = RoomMuted;
         input.Background = new SolidBrush(new Color(26, 24, 23));
         input.Border = new SolidBrush(RoomLine);
-        const int border = 2;
+        int border = S(2);
+        int padX = S(16);
         input.BorderThickness = new Thickness(border);
         // Myra draws the caret from the content origin even when the text is vertically centered.
-        int vertical = Math.Max(5, (int)MathF.Round((bounds.Height - input.Font.FontSize) / 2f) - border);
-        input.Padding = new Thickness(16, vertical);
+        int vertical = Math.Max(S(5), (int)MathF.Round((S(bounds.Height) - input.Font.FontSize) / 2f) - border);
+        input.Padding = new Thickness(padX, vertical);
         input.TextVerticalAlignment = VerticalAlignment.Center;
         input.ClipToBounds = true;
         input.Enabled = enabled;
@@ -410,8 +468,8 @@ public partial class Client
             void CenterInput(string value)
             {
                 string displayed = input.PasswordField ? new string('•', value.Length) : value;
-                int left = Math.Max(16, (int)MathF.Round((bounds.Width - input.Font.MeasureString(displayed).X) / 2) - border);
-                input.Padding = new Thickness(left, vertical, 16, vertical);
+                int left = Math.Max(padX, (int)MathF.Round((S(bounds.Width) - input.Font.MeasureString(displayed).X) / 2) - border);
+                input.Padding = new Thickness(left, vertical, padX, vertical);
             }
 
             CenterInput(text);
@@ -421,12 +479,12 @@ public partial class Client
         return input;
     }
 
-    private static void RoomPlace(Panel parent, Widget widget, Rectangle bounds)
+    private void RoomPlace(Panel parent, Widget widget, Rectangle bounds)
     {
-        widget.Left = bounds.X;
-        widget.Top = bounds.Y;
-        widget.Width = bounds.Width;
-        widget.Height = bounds.Height;
+        widget.Left = SCoord(bounds.X);
+        widget.Top = SCoord(bounds.Y);
+        widget.Width = Math.Max(1, SCoord(bounds.Right) - widget.Left);
+        widget.Height = Math.Max(1, SCoord(bounds.Bottom) - widget.Top);
         parent.Widgets.Add(widget);
     }
 }

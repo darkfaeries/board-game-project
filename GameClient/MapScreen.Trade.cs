@@ -123,8 +123,11 @@ public partial class MapScreen
         var partners = TradePartners.ToArray();
         var target = partners.FirstOrDefault(p => p.Id == _tradeTargetId);
         bool bank = _tradeMode == TradeMode.Bank;
-        var mouse = HudMouse;
-        Art("action-dialog-frame", TradeRect(0, 0, 1254, 1254));
+        var mouse = InteractiveHudMouse;
+        var tradeFrame = TradeRect(0, 0, 1254, 1254);
+        EnsureTutorialTextures();
+        DrawSoftBoxShadow(tradeFrame, spread: 34, offsetX: 0, offsetY: 14, Color.Black * 0.72f);
+        DrawDialogFrameNineSlice(tradeFrame, border: 34);
         var interior = new Rectangle(54, 54, 1146, 1146);
         _spriteBatch.Draw(_art["barter-panel"], TradeRect(interior.X, interior.Y, interior.Width, interior.Height),
             interior, Color.White);

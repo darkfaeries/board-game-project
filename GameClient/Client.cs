@@ -64,10 +64,16 @@ namespace GameClient
         {
             _graphics = new GraphicsDeviceManager(this);
             var displayMode = GraphicsAdapter.DefaultAdapter.CurrentDisplayMode;
-            // F11/Alt+Enter returns to a usable window instead of opening a
-            // 1920x1080 window that may not fit on the current monitor.
-            _windowedWidth = Math.Min(1600, displayMode.Width);
-            _windowedHeight = Math.Min(900, displayMode.Height);
+            // F11/Alt+Enter returns to a usable window scaled nicely to the monitor's native pixels.
+            int targetW = Math.Clamp((int)(displayMode.Width * 0.84f), Math.Min(1280, displayMode.Width), Math.Min(1920, displayMode.Width));
+            int targetH = (int)MathF.Round(targetW * 9f / 16f);
+            if (targetH > displayMode.Height - 80 && displayMode.Height > 400)
+            {
+                targetH = displayMode.Height - 80;
+                targetW = (int)MathF.Round(targetH * 16f / 9f);
+            }
+            _windowedWidth = Math.Min(targetW, displayMode.Width);
+            _windowedHeight = Math.Min(targetH, displayMode.Height);
             _graphics.PreferredBackBufferWidth = startWindowed ? _windowedWidth : displayMode.Width;
             _graphics.PreferredBackBufferHeight = startWindowed ? _windowedHeight : displayMode.Height;
             _graphics.IsFullScreen = !startWindowed;

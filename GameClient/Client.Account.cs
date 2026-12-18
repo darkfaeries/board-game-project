@@ -38,7 +38,7 @@ public partial class Client
         RoomText(root, "Пароль", new Rectangle(470, 397, 736, 48), 37, false);
         var password = RoomInput(root, new TextBox { PasswordField = true }, new Rectangle(470, 449, 736, 73),
             "", "", !_roomBusy);
-        password.Padding = new Thickness(password.Padding.Left, password.Padding.Top, 158, password.Padding.Bottom);
+        password.Padding = new Thickness(password.Padding.Left, password.Padding.Top, S(158), password.Padding.Bottom);
         _accountPasswordInput = password;
 
         Label? visibilityCaption = null;

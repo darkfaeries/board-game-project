@@ -2,6 +2,13 @@ using GameClient;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using System.Runtime.InteropServices;
+
+if (OperatingSystem.IsWindows())
+{
+    // Ensure native physical resolution even when launched via `dotnet GameClient.dll`.
+    WinDpi.EnablePerMonitorV2();
+}
 
 const string windowedArg = "--windowed";
 const string windowNumberArg = "--player-window=";
@@ -39,4 +46,28 @@ try
 finally
 {
     await host.StopAsync();
+}
+
+static partial class WinDpi
+{
+    private static readonly IntPtr PerMonitorAwareV2 = new(-4);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDPIAware();
+
+    public static void EnablePerMonitorV2()
+    {
+        try
+        {
+            if (!SetProcessDpiAwarenessContext(PerMonitorAwareV2))
+                SetProcessDPIAware();
+        }
+        catch
+        {
+            // Ignore on older Windows versions lacking the API.
+        }
+    }
 }

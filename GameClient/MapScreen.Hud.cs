@@ -52,6 +52,7 @@ public partial class MapScreen
 
     private Point ToHud(Point point) => Vector2.Transform(point.ToVector2(), Matrix.Invert(HudToScreen)).ToPoint();
     private Point HudMouse => ToHud(WindowPointer.InViewport(_graphicsDevice));
+    private Point InteractiveHudMouse => _tutorialActive ? new Point(-1, -1) : HudMouse;
     private static Rectangle ExplorerOption(int index) => new(1180, 615 + index * 70, 280, 64);
 
     private void LoadPaintedArt()
@@ -177,7 +178,7 @@ public partial class MapScreen
     {
         if (_snapshot is not { } game) return;
         _spriteBatch.Begin(transformMatrix: HudToScreen, samplerState: SamplerState.LinearClamp);
-        var mouse = _tutorialActive ? new Point(-1, -1) : HudMouse;
+        var mouse = InteractiveHudMouse;
         Art("dock", new Rectangle(22, 18, 450, 88));
         string turn = game.IsMyTurn ? "Ваш ход" : game.CurrentPlayer?.DisplayName ?? "Ожидание";
         Label(turn, new Rectangle(76, 31, 216, 52), 40);
@@ -194,7 +195,7 @@ public partial class MapScreen
             Art(portrait, new Rectangle(x + 10, 19, 80, 80));
             Label(tribe + "\nплемя", new Rectangle(x + 110, 26, 118, 50), 20);
             Label(Score(player.VictoryPoints), new Rectangle(x + 172, 62, 80, 27), 20);
-            if (card.Contains(mouse))
+            if (card.Contains(mouse) || (_tutorialActive && TutorialPlayerDetailsIndex == i))
             {
                 hoveredPlayer = player;
                 hoveredCardCenter = card.Center.X;
@@ -260,7 +261,7 @@ public partial class MapScreen
             var cost = ProgressCost(level + 1);
             bool canUpgrade = CanBuild && !HasPendingDiscards && !HasPendingTrade && cost.Length > 0 &&
                               HasResources(me, cost);
-            if (row.Contains(mouse))
+            if (row.Contains(mouse) || (_tutorialActive && TutorialProgressTipIndex == i))
             {
                 _spriteBatch.Draw(_pixel, row, Color.Wheat * 0.12f);
                 DrawProgressTip(row, type, level, cost, me);
@@ -295,7 +296,9 @@ public partial class MapScreen
         const int width = 432;
         int height = cost.Length == 0 ? 106 : 128;
         var tip = new Rectangle(Sidebar.Left - width - 12, row.Center.Y - height / 2, width, height);
-        Art("action-dialog-frame", tip);
+        EnsureTutorialTextures();
+        DrawSoftBoxShadow(tip, spread: 24, offsetX: 0, offsetY: 10, Color.Black * 0.64f);
+        DrawDialogFrameNineSlice(tip, border: 22);
 
         string title = cost.Length == 0 ? ProgressName(type) : $"{ProgressName(type)} · Уровень {level + 1}";
         CenteredLabel(title, new Rectangle(tip.X + 30, tip.Y + 15, width - 60, 38), 28);
@@ -325,7 +328,9 @@ public partial class MapScreen
         const int width = 576;
         int x = Math.Clamp(cardCenter - width / 2, 20, DesignArea.Right - width - 20);
         var panel = new Rectangle(x, 115, width, 216);
-        Art("action-dialog-frame", panel);
+        EnsureTutorialTextures();
+        DrawSoftBoxShadow(panel, spread: 26, offsetX: 0, offsetY: 10, Color.Black * 0.65f);
+        DrawDialogFrameNineSlice(panel, border: 24);
 
         Art(Identity(player.Color).Portrait, new Rectangle(panel.X + 41, panel.Y + 24, 50, 50));
         CenteredLabel(player.DisplayName, new Rectangle(panel.X + 108, panel.Y + 21, 411, 58), 29, wrap: true);
