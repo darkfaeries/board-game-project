@@ -96,6 +96,8 @@ namespace GameClient
             _networkClient.RoomConnectionChanged += (state, error) => _menuUpdates.Enqueue(() =>
             {
                 if (!_isConnected) return;
+                _resourceProductions.Clear();
+                _mapScreen.CancelResourceAnimations();
                 string message = state switch
                 {
                     RoomConnectionState.Connected => "Связь с комнатой восстановлена.",
@@ -141,6 +143,8 @@ namespace GameClient
             };
             _networkClient.RollPhaseCompleted += value =>
             {
+                if (value.Production is not null)
+                    _resourceProductions.Enqueue((_networkClient.GameCode, value));
                 _phaseState = new PhaseState(_phaseState.Phase, true, value.DiceRoll);
                 _snapshotDirty = true;
             };
@@ -246,6 +250,12 @@ namespace GameClient
                 OpenRoomPage(RoomPage.Home);
             };
             _mapScreen.ReturnToMainMenuRequested += () => _ = LeaveRoomAsync();
+        }
+
+        protected override void UnloadContent()
+        {
+            _mapScreen?.UnloadContent();
+            base.UnloadContent();
         }
 
         private static TurnPhase NextPhase(TurnPhase phase) => phase switch
@@ -374,6 +384,7 @@ namespace GameClient
         }
         protected override void Update(GameTime gameTime)
         {
+            SdlInput.SyncDrawableResolution(Window, GraphicsDevice);
             while (_menuUpdates.TryDequeue(out var update)) update();
             if (Interlocked.Exchange(ref _gameStartEventPending, 0) == 1)
             {
@@ -433,11 +444,16 @@ namespace GameClient
             _snapshotRefresh = RefreshSnapshotAsync();
         }
 
+        private readonly System.Collections.Concurrent.ConcurrentQueue<(string? GameCode, RollPhaseCompletedEvent Event)> _resourceProductions = new();
+
         private async Task RefreshSnapshotAsync()
         {
             try
             {
                 var gameCode = _networkClient.GameCode;
+                var productions = new List<RollPhaseCompletedEvent>();
+                while (_resourceProductions.TryDequeue(out var item))
+                    if (item.GameCode == gameCode) productions.Add(item.Event);
                 var snapshot = await _networkClient.GetSnapshotAsync();
                 if (snapshot is null || gameCode != _networkClient.GameCode) return;
 
@@ -446,6 +462,7 @@ namespace GameClient
                     .FirstOrDefault(player => player.Name == _networkClient.AuthenticatedUsername)?.Id;
                 _myPlayerId = snapshot.YouPlayerId;
                 snapshot.GameCode = gameCode;
+                snapshot.Productions = productions.ToArray();
 
                 snapshot.CurrentPlayerId = _currentPlayer.Id;
                 snapshot.Status = _gameStatus.Status;
