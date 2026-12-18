@@ -55,7 +55,9 @@ public partial class MapScreen
     private bool _tutorialActive;
     private int _tutorialStepIndex;
     private float _tutorialTime;
+    private float _tutorialStepElapsed;
     private float _tutorialAnimCooldown;
+    private float _tutorialProductionCooldown;
     private float _tutorialFade = 1f;
     private bool _tutorialLayoutSnapped;
     private Vector4 _animSpot; // Left, Top, Right, Bottom
@@ -94,12 +96,12 @@ public partial class MapScreen
             Title: "Игровое поле и цель игры",
             Description:
                 "Цель партии — первым набрать 10 победных очков.\n" +
-                "• Гексы приносят ресурсы соседним лагерям: холмы — мясо, равнины — кость, горы — кремень, лес — шкуры.\n" +
-                "• Круги на карте — лагеря, ромбы — исследователи.\n" +
+                "• Гексы с числами приносят ресурсы соседним лагерям: холмы — мясо, равнины — кость, горы — кремень, лес — шкуры.\n" +
+                "• Круглые жетоны с шалашом — лагеря, ромбы со следом — исследователи (фигуры активного игрока подсвечены золотым сиянием).\n" +
                 "• Золотые фишки на тропах — жетоны исследования, а цветные метки на узлах — жетоны племён.",
             Scenario: TutorialScenario.Overview,
             HighlightBounds: () => InflateClamped(MapArea, 4),
-            CardAnchor: new Point(1388, 210)),
+            CardAnchor: new Point(1388, 195)),
 
         new TutorialStep(
             Stage: "Стадия 1 · Подготовка",
@@ -127,7 +129,7 @@ public partial class MapScreen
             Stage: "Интерфейс",
             Title: "Игроки и подробности о племени",
             Description:
-                "Верхние карточки показывают текущие победные очки всех участников партии.\n" +
+                "Верхние карточки показывают победные очки всех участников; карточка активного игрока подсвечена золотым сиянием.\n" +
                 "Во время игры наведите курсор на любую карточку, чтобы раскрыть такую панель с ресурсами, количеством лагерей, исследователей и собранных племён соперника.",
             Scenario: TutorialScenario.PlayerDetails,
             HighlightBounds: () => new Rectangle(494, 8, 868, 330),
@@ -135,22 +137,23 @@ public partial class MapScreen
 
         new TutorialStep(
             Stage: "Интерфейс",
-            Title: "Запас ресурсов и строка фазы",
+            Title: "Ресурсы и подсветка местности",
             Description:
                 "Внизу слева находятся ваши ресурсы: мясо, кость, кремень и шкуры.\n" +
-                "Справа от них отображается текущая фаза хода (бросок, торговля или действия) и выпавшее на кубиках число.",
+                "• Наведите курсор на любой ресурс — на карте золотым контуром подсветятся все гексы, которые его производят, и появится подсказка местности.\n" +
+                "• Справа от ресурсов отображаются текущая фаза хода и результат броска кубиков.",
             Scenario: TutorialScenario.ResourcesAndStatus,
-            HighlightBounds: () => new Rectangle(22, 952, 1412, 116),
-            CardAnchor: new Point(454, 930),
-            AnchorFromBottom: true,
-            CardWidth: 548),
+            HighlightBounds: () => new Rectangle(22, 144, 1412, 924),
+            CardAnchor: new Point(1466, 190),
+            CardWidth: 440),
 
         new TutorialStep(
             Stage: "Стадия 2 · Фаза броска",
             Title: "Бросок кубиков и добыча",
             Description:
                 "Каждый ход состоит из 3 фаз: бросок, торговля и действия.\n" +
-                "В начале хода нажмите «Бросить кубики»: каждый лагерь, стоящий рядом с гексом с выпавшим числом, приносит владельцу 1 ресурс этой местности (если гекс не опустынен).",
+                "• В начале хода нажмите «Бросить кубики»: все гексы с выпавшим числом вспыхнут золотом, а каждый соседний лагерь принесёт владельцу 1 ресурс этой местности.\n" +
+                "• Добытые ресурсы наглядно перелетают от ваших лагерей прямо в панель запаса внизу.",
             Scenario: TutorialScenario.RollPhase,
             HighlightBounds: () => InflateClamped(EndTurnButton, 8),
             CardAnchor: new Point(944, 1044),
@@ -387,7 +390,9 @@ public partial class MapScreen
         _tutorialActive = true;
         _tutorialStepIndex = 0;
         _tutorialTime = 0f;
+        _tutorialStepElapsed = 0f;
         _tutorialAnimCooldown = 0f;
+        _tutorialProductionCooldown = 0f;
         _tutorialFade = 0f;
         _tutorialLayoutSnapped = false;
         _tutorialKeyboardInitialized = false;
@@ -404,6 +409,8 @@ public partial class MapScreen
         _collectedTribeNodes.Clear();
         _collectedExplorationPaths.Clear();
         _explorerAnimations.Clear();
+        ResetResourceHighlight();
+        ResetResourceAnimations();
         _tribeCounterPlayerCount = null;
         Busy = false;
 
@@ -427,6 +434,8 @@ public partial class MapScreen
         _tradeRequest.Clear();
         _discardSelection.Clear();
         _explorerAnimations.Clear();
+        ResetResourceHighlight();
+        ResetResourceAnimations();
         _message = null;
         _messageSeconds = 0f;
         _tutorialSnapshot = null;
@@ -462,7 +471,7 @@ public partial class MapScreen
             {
                 foreach (var node in _board.Nodes.Values)
                     node.HasTribeCounter = false;
-                RebuildBoardMesh();
+                RebuildNodeMesh();
             }
         }
 
@@ -473,6 +482,7 @@ public partial class MapScreen
     {
         float dt = MathF.Min((float)gameTime.ElapsedGameTime.TotalSeconds, 0.05f);
         _tutorialTime += dt;
+        _tutorialStepElapsed += dt;
         _tutorialFade = MathF.Min(1f, _tutorialFade + dt * 5.8f);
 
         var step = TutorialSteps[_tutorialStepIndex];
@@ -492,6 +502,38 @@ public partial class MapScreen
             float ease = 1f - MathF.Exp(-dt * 12f);
             _animSpot = Vector4.Lerp(_animSpot, targetVec, ease);
             _animCardPos = Vector2.Lerp(_animCardPos, targetPos, ease);
+        }
+
+        // Interactive & auto-cycling terrain highlight showcase on the Resources step.
+        if (step.Scenario == TutorialScenario.ResourcesAndStatus)
+        {
+            Point? pointer = windowActive ? HudMouse : null;
+            bool userHoveringResource = pointer is { } p &&
+                Enumerable.Range(0, Resources.Length).Any(i => ResourceSlotBounds(i).Contains(p));
+            if (userHoveringResource)
+            {
+                UpdateResourceHighlight(dt, pointer);
+            }
+            else
+            {
+                int showcaseIndex = ((int)(_tutorialStepElapsed / 2.4f)) % Resources.Length;
+                UpdateResourceHighlight(dt, ResourceSlotBounds(showcaseIndex).Center);
+            }
+        }
+        else if (_resourceHighlightAlpha > 0f || _hoveredResource is not null)
+        {
+            ResetResourceHighlight();
+        }
+
+        // Loop a subtle live resource-production animation on the RollPhase step.
+        if (step.Scenario == TutorialScenario.RollPhase && _productionTiles.Count == 0 && _productionIcons.Count == 0)
+        {
+            _tutorialProductionCooldown -= dt;
+            if (_tutorialProductionCooldown <= 0f)
+            {
+                TriggerTutorialResourceProduction();
+                _tutorialProductionCooldown = 1.6f;
+            }
         }
 
         if (step.Scenario == TutorialScenario.MoveExplorer &&
@@ -606,9 +648,13 @@ public partial class MapScreen
         _discardSelection.Clear();
         _explorerAnimations.Clear();
         _collectedExplorationPaths.Clear();
+        ResetResourceHighlight();
+        ResetResourceAnimations();
         _message = null;
         _messageSeconds = 0f;
+        _tutorialStepElapsed = 0f;
         _tutorialAnimCooldown = 0.6f;
+        _tutorialProductionCooldown = 0.4f;
 
         var snapshot = _tutorialSnapshot;
         var you = snapshot.You!;
@@ -740,6 +786,60 @@ public partial class MapScreen
                 snapshot.WinnerPlayerId = you.Id;
                 break;
         }
+
+        // Sync displayed HUD resource counters with the scenario's inventory.
+        ApplyResourceProductionSnapshot(snapshot);
+    }
+
+    private void TriggerTutorialResourceProduction()
+    {
+        if (_board is null || _tutorialSnapshot?.You is not { } you || you.Camps.Count == 0) return;
+
+        // Find a real numbered hex adjacent to one of our demo camps so the production preview is authentic.
+        Hex? featuredHex = null;
+        CoordDto? featuredCamp = null;
+        foreach (var camp in you.Camps)
+        {
+            var campCoords = camp.ToCoords();
+            foreach (var neighbor in campCoords.HexGetNeighbors())
+            {
+                if (_board.Hexes.TryGetValue(neighbor, out var hex) &&
+                    hex.NumberToken > 0 && hex.NumberToken != 7 && !hex.IsDesertified)
+                {
+                    featuredHex = hex;
+                    featuredCamp = camp;
+                    break;
+                }
+            }
+            if (featuredHex is not null) break;
+        }
+        if (featuredHex is null || featuredCamp is null) return;
+
+        int diceRoll = featuredHex.NumberToken;
+        var matchingHexes = _board.Hexes.Values
+            .Where(h => h.NumberToken == diceRoll && !h.IsDesertified)
+            .Select(h => new ProductionPosition(h.Coords.q, h.Coords.r))
+            .ToArray();
+
+        var resource = featuredHex.GetProducedResource();
+        int resourceIndex = Array.FindIndex(Resources, entry => entry.Type == resource);
+        if (resourceIndex < 0) return;
+
+        var grants = new[]
+        {
+            new ResourceProductionGrant(
+                new ProductionPosition(featuredHex.Coords.q, featuredHex.Coords.r),
+                new ProductionPosition(featuredCamp.Q, featuredCamp.R),
+                you.Id,
+                resource,
+                1)
+        };
+        var canAnimate = new bool[Resources.Length];
+        canAnimate[resourceIndex] = true;
+        _displayedResources[resourceIndex] = Math.Max(0, _actualResources[resourceIndex] - 1);
+
+        var production = new ResourceProduction(Guid.NewGuid(), matchingHexes, grants);
+        StartResourceProduction(production, diceRoll, _tutorialSnapshot, canAnimate);
     }
 
     private GameSnapshot BuildBaseTutorialSnapshot()
@@ -973,8 +1073,8 @@ public partial class MapScreen
                 if (_tutorialTribeCampNode is { } tribeCoords)
                 {
                     var position = HexLayout.ToWorld(tribeCoords);
-                    DrawDisc(position, 0.98f, new Color(135, 245, 120) * (0.40f + 0.20f * pulse));
-                    DrawRing(position, 1.04f + 0.08f * pulse, new Color(255, 224, 128), 0.92f);
+                    DrawDisc(position, 1.08f, new Color(135, 245, 120) * (0.36f + 0.20f * pulse));
+                    DrawRing(position, 1.16f + 0.08f * pulse, new Color(255, 224, 128), 0.94f);
                 }
                 break;
         }
