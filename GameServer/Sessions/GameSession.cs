@@ -187,7 +187,7 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
         {
             victoryPoints += 2;
         }
-        
+
         return victoryPoints >= GameConstants.VictoryPointsToWin;
     }
 }

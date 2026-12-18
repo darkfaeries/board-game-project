@@ -233,6 +233,7 @@ partial class GameHub : Hub
         }
 
         int diceRoll;
+        ResourceProduction? production = null;
         object? sevenRolled = null;
         lock (session.Gate)
         {
@@ -255,6 +256,7 @@ partial class GameHub : Hub
             }
 
             EnsureCurrentPlayer(session, player);
+
             if (playerId != player.Id)
             {
                 _logger.LogWarning($"Player {player.Id} supplied another player ID for rolling.");
@@ -287,7 +289,7 @@ partial class GameHub : Hub
                 };
             }
             else
-                _playerService.DistributeHexResources(session, diceRoll);
+                production = _playerService.DistributeHexResources(session, diceRoll);
         }
 
         if (sevenRolled != null)
@@ -297,6 +299,7 @@ partial class GameHub : Hub
         {
             PlayerId = playerId,
             DiceRoll = diceRoll,
+            Production = production,
         });
         await CheckAndSendAchievementsAsync(session, session.GetPlayers());
     }
@@ -361,7 +364,7 @@ partial class GameHub : Hub
         }
 
         var decision = session.GetGameState().PendingDecisions
-            .FirstOrDefault(d => d is TradeDecision tradeDecision 
+            .FirstOrDefault(d => d is TradeDecision tradeDecision
             && tradeDecision.TradeId == tradeId && tradeDecision.TargetPlayerId == player.Id);
 
         if (decision == null)
@@ -667,9 +670,10 @@ partial class GameHub : Hub
                     throw new HubException("Player not found.");
                 }
                 EnsureCurrentPlayer(session, player);
+
                 playerId = player.Id;
 
-                var result = submit(session, playerId);
+                var result = submit(session, player.Id);
                 if (!result.isSuccess)
                     throw new HubException("Failed to submit decision.");
 
@@ -847,7 +851,7 @@ partial class GameHub : Hub
                                 _userRepository.Delete(guestUser.Username);
                             }
                         }
-                        
+
                     }
                     catch (TaskCanceledException)
                     {
@@ -856,7 +860,6 @@ partial class GameHub : Hub
                 }, cts.Token);
             }
         }
-
 
         await base.OnDisconnectedAsync(exception);
     }
@@ -928,6 +931,7 @@ partial class GameHub : Hub
     private Guid GetUserIdFromContext()
     {
         var userIdString = Context?.User?.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        _logger.LogWarning($"ID in JWT claims: {userIdString}");
         if (Guid.TryParse(userIdString, out var userId))
         {
             return userId;

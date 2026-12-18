@@ -38,7 +38,6 @@ public class GameState
         return Players.Single(player => player.Id == CurrentPlayerId.Value);
     }
 
-
     public Player? GetPlayer(Guid playerId) =>
         Players.FirstOrDefault(player => player.Id == playerId);
 }

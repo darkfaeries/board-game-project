@@ -2,7 +2,7 @@ namespace GameServer;
 
 public interface IPlayerService
 {
-    void DistributeHexResources(GameSession session, int diceValue);
+    ResourceProduction DistributeHexResources(GameSession session, int diceValue);
 
     void AddResources(
         GameSession session, Guid playerId, Dictionary<ResourceType, int> resources);
