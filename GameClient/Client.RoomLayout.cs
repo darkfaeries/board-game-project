@@ -1,4 +1,5 @@
 using FontStashSharp;
+using GameDomain.Friendship;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Myra.Graphics2D;
@@ -64,6 +65,8 @@ public partial class Client
             case RoomPage.Settings: BuildRoomForm(root, create: false); break;
             case RoomPage.Registration: BuildAccountForm(root, register: true); break;
             case RoomPage.AccountLogin: BuildAccountForm(root, register: false); break;
+            case RoomPage.Friends: BuildFriendsList(root); break;
+            case RoomPage.AddFriend: BuildAddFriend(root); break;
         }
         if (_roomPage != RoomPage.Home)
             RoomButton(root, new Rectangle(24, 20, 220, 78), "", RoomBack, !_roomBusy, art: "back");
@@ -86,14 +89,52 @@ public partial class Client
                 RoomConnectionButton(root, new Rectangle(586, 379, 500, 94));
             RoomButton(root, new Rectangle(586, 485, 500, 82), "Покинуть комнату", () => _ = LeaveRoomAsync(), !_roomBusy);
         }
+        // else
+        // {
+        //     DrawHomeAccount(root);
+        //     RoomButton(root, new Rectangle(556, 373, 560, 92), "Список игр", OpenGameList, !_roomBusy, true);
+        //     RoomButton(root, new Rectangle(556, 474, 560, 84), "Создать комнату", OpenCreate, !_roomBusy);
+        //     RoomButton(root, new Rectangle(556, 567, 560, 84), "Войти по коду", OpenJoin, !_roomBusy);
+        // }
+        
+        // else
+        // {
+        //     DrawHomeAccount(root);
+        //     // Немного сдвигаем кнопки вверх, чтобы влезла новая
+        //     RoomButton(root, new Rectangle(556, 340, 560, 80), "Список игр", OpenGameList, !_roomBusy, true);
+        //     RoomButton(root, new Rectangle(556, 430, 560, 80), "Создать комнату", OpenCreate, !_roomBusy);
+        //     RoomButton(root, new Rectangle(556, 520, 560, 80), "Войти по коду", OpenJoin, !_roomBusy);
+        //
+        //     // НОВАЯ КНОПКА:
+        //     RoomButton(root, new Rectangle(556, 610, 560, 80), "Поиск друзей", () => {
+        //         _searchResults.Clear();
+        //         _searchQueryDraft = "";
+        //         OpenRoomPage(RoomPage.AddFriend); 
+        //     }, !_roomBusy);
+        // }
+        
         else
         {
             DrawHomeAccount(root);
-            RoomButton(root, new Rectangle(556, 373, 560, 92), "Список игр", OpenGameList, !_roomBusy, true);
-            RoomButton(root, new Rectangle(556, 474, 560, 84), "Создать комнату", OpenCreate, !_roomBusy);
-            RoomButton(root, new Rectangle(556, 567, 560, 84), "Войти по коду", OpenJoin, !_roomBusy);
+            
+            // Опустили блок немного ниже (Y=380) и сделали отступы между кнопками ровно 90 пикселей
+            RoomButton(root, new Rectangle(556, 380, 560, 80), "Список игр", OpenGameList, !_roomBusy, true);
+            RoomButton(root, new Rectangle(556, 470, 560, 80), "Создать комнату", OpenCreate, !_roomBusy);
+            RoomButton(root, new Rectangle(556, 560, 560, 80), "Войти по коду", OpenJoin, !_roomBusy);
+            
+            RoomButton(root, new Rectangle(556, 650, 560, 80), "Поиск друзей", () => {
+                _searchResults.Clear();
+                _searchQueryDraft = "";
+                OpenRoomPage(RoomPage.AddFriend); 
+            }, !_roomBusy);
+            
+            // Кнопку "Выйти" опустили еще ниже (Y=750), чтобы отделить её от основного блока
+            //RoomButton(root, new Rectangle(636, 750, 400, 76), "Выйти", Exit, !_roomBusy);
         }
-        RoomButton(root, new Rectangle(636, 680, 400, 76), "Выйти", Exit, !_roomBusy);
+        
+        
+        RoomButton(root, new Rectangle(636, 730, 400, 76), "Выйти", Exit, !_roomBusy);
+        //RoomButton(root, new Rectangle(636, 680, 400, 76), "Выйти", Exit, !_roomBusy);
         RoomNotice(root, new Rectangle(440, 768, 792, 46));
     }
 
@@ -218,17 +259,31 @@ public partial class Client
         {
             RoomConnectionButton(root, new Rectangle(613, 731, 446, 89));
         }
+        // else if (_ownsRoom)
+        // {
+        //     RoomButton(root, new Rectangle(236, 731, 360, 89), "Настройки", OpenSettings, !_roomBusy);
+        //     RoomButton(root, new Rectangle(613, 731, 386, 89), "Добавить бота", () => _ = AddRoomBotAsync(),
+        //         !_roomBusy && _networkClient.PlayerCount < GameConstants.MaxPlayers);
+        //     RoomButton(root, new Rectangle(1016, 729, 414, 92), "Начать игру", () => _ = StartRoomGameAsync(),
+        //         !_roomBusy && _networkClient.PlayerCount >= GameConstants.MinPlayers, true);
+        // }
+        // else
+        // {
+        //     RoomText(root, "Ожидаем, когда хозяин начнёт игру", new Rectangle(254, 734, 1167, 76), 39, true, RoomMuted);
+        // }
         else if (_ownsRoom)
         {
-            RoomButton(root, new Rectangle(236, 731, 360, 89), "Настройки", OpenSettings, !_roomBusy);
-            RoomButton(root, new Rectangle(613, 731, 386, 89), "Добавить бота", () => _ = AddRoomBotAsync(),
-                !_roomBusy && _networkClient.PlayerCount < GameConstants.MaxPlayers);
-            RoomButton(root, new Rectangle(1016, 729, 414, 92), "Начать игру", () => _ = StartRoomGameAsync(),
+            RoomButton(root, new Rectangle(236, 731, 200, 89), "Настройки", OpenSettings, !_roomBusy);
+            RoomButton(root, new Rectangle(446, 731, 220, 89), "Пригласить", OpenFriends, !_roomBusy, size: 32);
+            RoomButton(root, new Rectangle(676, 731, 220, 89), "Добавить бота", () => _ = AddRoomBotAsync(),
+                !_roomBusy && _networkClient.PlayerCount < GameConstants.MaxPlayers, size: 28);
+            RoomButton(root, new Rectangle(906, 729, 524, 92), "Начать игру", () => _ = StartRoomGameAsync(),
                 !_roomBusy && _networkClient.PlayerCount >= GameConstants.MinPlayers, true);
         }
         else
         {
-            RoomText(root, "Ожидаем, когда хозяин начнёт игру", new Rectangle(254, 734, 1167, 76), 39, true, RoomMuted);
+            RoomButton(root, new Rectangle(236, 731, 360, 89), "Пригласить друзей", OpenFriends, !_roomBusy);
+            RoomText(root, "Ожидаем, когда хозяин начнёт игру", new Rectangle(613, 734, 808, 76), 39, true, RoomMuted);
         }
     }
 
@@ -429,4 +484,126 @@ public partial class Client
         widget.Height = bounds.Height;
         parent.Widgets.Add(widget);
     }
+    
+    private void BuildFriendsList(Panel root)
+    {
+        RoomFrame(root, new Rectangle(220, 75, 1232, 806), "Список друзей");
+        
+        RoomButton(root, new Rectangle(1144, 189, 217, 63), "Обновить", () => _ = RefreshFriendsAsync(), !_roomBusy, size: 30);
+
+        RoomText(root, "Имя друга", new Rectangle(322, 267, 500, 45), 29, false, RoomMuted);
+        RoomText(root, "Статус", new Rectangle(822, 267, 200, 45), 29, true, RoomMuted);
+        RoomRule(root, new Rectangle(305, 316, 1056, 2));
+
+        if (_myFriends.Count == 0)
+        {
+            RoomText(root, "У вас пока нет друзей", new Rectangle(305, 385, 1056, 90), 39, true, RoomMuted);
+        }
+        else
+        {
+            for (int i = 0; i < _myFriends.Count && i < 5; i++) // Показываем до 5 друзей на экране
+            {
+                var friend = _myFriends[i];
+                int y = 330 + i * 80;
+                
+                RoomText(root, friend.Username, new Rectangle(322, y, 500, 65), 36, false);
+                
+                string statusText = friend.Status switch
+                {
+                    PresenceStatus.Online => "В сети",
+                    PresenceStatus.InLobby => "В лобби",
+                    PresenceStatus.InGame => "В игре",
+                    _ => "Не в сети"
+                };
+                Color statusColor = friend.Status == PresenceStatus.Offline ? RoomMuted : RoomGold;
+                RoomText(root, statusText, new Rectangle(822, y, 200, 65), 30, true, statusColor);
+
+                bool canInvite = friend.Status == PresenceStatus.Online || friend.Status == PresenceStatus.InLobby;
+                RoomButton(root, new Rectangle(1044, y + 5, 317, 55), "Пригласить", () => 
+                {
+                    _ = _networkClient.InviteFriendAsync(_networkClient.GameCode!, friend.UserId);
+                    SetRoomMessage($"Приглашение отправлено игроку {friend.Username}");
+                }, !_roomBusy && canInvite, true, size: 28);
+                
+                RoomRule(root, new Rectangle(305, y + 75, 1056, 1));
+            }
+        }
+        RoomNotice(root, new Rectangle(305, 800, 1056, 40));
+    }
+    
+    private void BuildAddFriend(Panel root)
+    {
+        RoomFrame(root, new Rectangle(220, 75, 1232, 806), "Поиск друзей");
+
+        // Поле ввода
+        RoomText(root, "Введите имя игрока", new Rectangle(305, 189, 400, 45), 29, false, RoomMuted);
+        var input = RoomInput(root, new TextBox(), new Rectangle(305, 240, 700, 63), _searchQueryDraft, "Например: Иван", !_roomBusy);
+        input.TextChanged += (_, e) => _searchQueryDraft = e.NewValue;
+        
+        // Кнопка поиска
+        RoomButton(root, new Rectangle(1025, 240, 336, 63), "Найти", () => _ = SearchFriendsAsync(), !_roomBusy, true, size: 30);
+
+        RoomRule(root, new Rectangle(305, 330, 1056, 2));
+
+        // Результаты поиска
+        if (_searchResults.Count == 0)
+        {
+            RoomText(root, "Здесь появятся результаты поиска", new Rectangle(305, 385, 1056, 90), 39, true, RoomMuted);
+        }
+        else
+        {
+            for (int i = 0; i < _searchResults.Count && i < 5; i++)
+            {
+                var user = _searchResults[i];
+                int y = 360 + i * 80;
+                
+                RoomText(root, user.Username, new Rectangle(322, y, 400, 65), 36, false);
+                
+                // В зависимости от статуса отношений рисуем разные кнопки
+                if (user.Relation == RelationState.Friends)
+                {
+                    RoomText(root, "Уже в друзьях", new Rectangle(800, y, 250, 65), 30, true, RoomMuted);
+                }
+                else if (user.Relation == RelationState.RequestSent)
+                {
+                    RoomText(root, "Заявка отправлена", new Rectangle(800, y, 250, 65), 30, true, RoomMuted);
+                }
+                else if (user.Relation == RelationState.RequestReceived)
+                {
+                    RoomText(root, "Хочет добавить вас", new Rectangle(800, y, 250, 65), 30, true, RoomGold);
+                    // (Опционально) Тут можно сделать кнопку "Принять"
+                }
+                else // RelationState.None
+                {
+                    RoomButton(root, new Rectangle(1050, y + 5, 311, 55), "Добавить", () => 
+                    {
+                        _ = SendFriendRequestAsync(user.UserId, user.Username);
+                    }, !_roomBusy, true, size: 28);
+                }
+                RoomRule(root, new Rectangle(305, y + 75, 1056, 1));
+            }
+        }
+        RoomNotice(root, new Rectangle(305, 800, 1056, 40));
+    }
+
+private async Task SendFriendRequestAsync(Guid targetId, string username)
+{
+    SetRoomMessage("Отправляем заявку...");
+    var result = await _networkClient.SendFriendRequestAsync(targetId);
+    
+    _menuUpdates.Enqueue(() =>
+    {
+        if (result.Ok)
+        {
+            SetRoomMessage($"Заявка отправлена игроку {username}");
+            _ = SearchFriendsAsync(); // Обновляем список, чтобы кнопка "Добавить" пропала
+        }
+        else
+        {
+            SetRoomMessage(result.Error ?? "Ошибка", true);
+        }
+    });
+}
+    
+    
 }

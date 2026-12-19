@@ -1,3 +1,4 @@
+using GameDomain.Friendship;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
@@ -8,7 +9,7 @@ namespace GameClient;
 
 public partial class Client
 {
-    private enum RoomPage { Home, Games, Join, Create, Lobby, Settings, Registration, AccountLogin }
+    private enum RoomPage { Home, Games, Join, Create, Lobby, Settings, Registration, AccountLogin, Friends, AddFriend }
     private enum MapChoice { Random, Earth, Standard }
 
     private static readonly Rectangle RoomDesign = new(0, 0, 1672, 941);
@@ -139,6 +140,12 @@ public partial class Client
             case RoomPage.Home when _gameStarted:
                 ShowGame();
                 break;
+            case RoomPage.Friends:
+                OpenRoomPage(RoomPage.Lobby);
+                break;
+            case RoomPage.AddFriend:
+                OpenRoomPage(RoomPage.Home);
+                break;
         }
     }
 
@@ -195,6 +202,26 @@ public partial class Client
         });
     }
 
+    private async Task RefreshFriendsAsync()
+    {
+        SetRoomMessage("Загружаем друзей...");
+        var result = await _networkClient.GetFriendsAsync();
+    
+        _menuUpdates.Enqueue(() =>
+        {
+            if (result.Ok)
+            {
+                _myFriends = result.Value ?? new List<FriendDto>();
+                SetRoomMessage("");
+            }
+            else
+            {
+                SetRoomMessage(result.Error ?? "Ошибка загрузки друзей", true);
+            }
+            BuildRoomPage();
+        });
+    }
+    
     private void OpenCreate()
     {
         _createReturnPage = _roomPage;
@@ -350,6 +377,36 @@ public partial class Client
         _roomMessage = message;
         _roomMessageError = error;
         if (_appState == AppState.MainMenu) BuildRoomPage();
+    }
+    private void OpenFriends()
+    {
+        OpenRoomPage(RoomPage.Friends);
+    }
+    
+    private async Task SearchFriendsAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_searchQueryDraft))
+        {
+            SetRoomMessage("Имя не может быть пустым", true);
+            return;
+        }
+
+        SetRoomMessage("Ищем...");
+        var result = await _networkClient.SearchUsersAsync(_searchQueryDraft);
+    
+        _menuUpdates.Enqueue(() =>
+        {
+            if (result.Ok)
+            {
+                _searchResults = result.Value ?? new List<UserSearchResultDto>();
+                SetRoomMessage(_searchResults.Count == 0 ? "Никого не нашли" : "");
+            }
+            else
+            {
+                SetRoomMessage(result.Error ?? "Ошибка поиска", true);
+            }
+            BuildRoomPage();
+        });
     }
 }
 

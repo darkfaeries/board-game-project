@@ -6,6 +6,7 @@ using System;
 using System.Threading.Tasks;
 using System.Collections.Concurrent;
 using System.Linq;
+using GameDomain.Friendship;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace GameClient
@@ -54,7 +55,11 @@ namespace GameClient
         private volatile string? _pendingTradeNotice;
         private readonly ConcurrentQueue<AxialCoords> _pendingTribeCollections = new();
         private readonly ConcurrentQueue<(string? GameCode, ExplorerMovedEvent Move)> _explorerMoves = new();
-
+        private List<FriendDto> _myFriends = new();
+        private List<UserSearchResultDto> _searchResults = new();
+        private string _searchQueryDraft = "";
+        
+        
         private Guid? _myPlayerId;
         private bool _gameStarted;
         private int _gameStartEventPending;
@@ -187,6 +192,15 @@ namespace GameClient
                 _winner = new WinnerState(value.Id);
                 _snapshotDirty = true;
             };
+            
+            _networkClient.LobbyInviteReceived += invite =>
+            {
+                _menuUpdates.Enqueue(() =>
+                {
+                    SetRoomMessage($"{invite.FromUsername} приглашает в лобби! Код комнаты: {invite.Code}");
+                });
+            };
+            
         }
 
         protected override void LoadContent()

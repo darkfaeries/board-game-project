@@ -8,6 +8,8 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using GameDomain.Friendship;
+
 
 namespace GameClient;
 
@@ -47,6 +49,7 @@ public class GameClient : IAsyncDisposable
     public event Action<PlayerReconnectedEvent>? PlayerReconnected;
     public event Action<RoomConnectionState, string?>? RoomConnectionChanged;
     public event Action<InitialPlacementSubmittedEvent>? InitialPlacementSubmitted;
+    public event Action<LobbyInviteDto>? LobbyInviteReceived;
 
 
     public GameClient(
@@ -254,6 +257,9 @@ public class GameClient : IAsyncDisposable
         string value = body.Trim();
         return value.StartsWith('"') ? JsonSerializer.Deserialize<string>(value) : value;
     }
+    
+    
+    
 
     // Локальный сервер не должен ходить через системный прокси.
     private static readonly HttpClient Http = new(new HttpClientHandler { UseProxy = false });
@@ -589,7 +595,9 @@ public class GameClient : IAsyncDisposable
         _hub.On<InitialPlacementSubmittedEvent>(
             "InitialPlacementSubmitted",
             value => InitialPlacementSubmitted?.Invoke(value));
-
+        _hub.On<LobbyInviteDto>("LobbyInviteReceived", 
+            value => LobbyInviteReceived?.Invoke(value));
+        
         await connection.StartAsync();
     }
 
@@ -708,6 +716,70 @@ public class GameClient : IAsyncDisposable
         return null;
     }
 
+    public async Task<(bool Ok, string? Error, List<UserSearchResultDto>? Value)> SearchUsersAsync(string query)
+    {
+        try
+        {
+            await EnsureConnectedAsync();
+            var results = await _hub!.InvokeAsync<List<UserSearchResultDto>>("SearchUsers", query);
+            return (true, null, results);
+        }
+        catch (HubException ex) { return (false, ex.Message, null); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "SearchUsers failed");
+            return (false, "Не удалось подключиться к серверу. Войдите в аккаунт.", null);
+        }
+    }
+
+    public async Task<(bool Ok, string? Error)> SendFriendRequestAsync(Guid targetUserId)
+    {
+        try
+        {
+            await EnsureConnectedAsync();
+            await _hub!.InvokeAsync("SendFriendRequest", targetUserId);
+            return (true, null);
+        }
+        catch (HubException ex) { return (false, ex.Message); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "SendFriendRequest failed");
+            return (false, "Не удалось подключиться к серверу. Войдите в аккаунт.");
+        }
+    }
+
+    public async Task<(bool Ok, string? Error, List<FriendDto>? Value)> GetFriendsAsync()
+    {
+        try
+        {
+            await EnsureConnectedAsync();
+            var friends = await _hub!.InvokeAsync<List<FriendDto>>("GetFriends");
+            return (true, null, friends);
+        }
+        catch (HubException ex) { return (false, ex.Message, null); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "GetFriends failed");
+            return (false, "Не удалось подключиться к серверу. Войдите в аккаунт.", null);
+        }
+    }
+    
+    public async Task<(bool Ok, string? Error)> InviteFriendAsync(string lobbyCode, Guid friendId)
+    {
+        try
+        {
+            await EnsureConnectedAsync();
+            await _hub!.InvokeAsync("InviteFriend", lobbyCode, friendId);
+            return (true, null);
+        }
+        catch (HubException ex) { return (false, ex.Message); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "InviteFriend failed");
+            return (false, "Не удалось подключиться к серверу. Войдите в аккаунт.");
+        }
+    }
+    
     private void ClearSession()
     {
         GameCode = null;
