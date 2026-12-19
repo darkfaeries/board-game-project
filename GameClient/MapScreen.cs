@@ -104,7 +104,6 @@ public partial class MapScreen
         _tradeRequest.Clear();
         _discardSelection.Clear();
         _collectedTribeNodes.Clear();
-        _collectedExplorationPaths.Clear();
         _explorerAnimations.Clear();
         _tribeCounterPlayerCount = null;
         _bankResourceToGet = ResourceType.Meat;
@@ -467,6 +466,7 @@ public partial class MapScreen
         }
         if (MenuButton.Contains(point)) { MenuRequested?.Invoke(); return; }
         if (_snapshot is null || Busy) return;
+        if (MyChoice is { } choice) { HandleExplorationClick(choice, point); return; }
         if (HasIncomingTradeForMe) { HandleIncomingTradeClick(point); return; }
         if (HasPendingDiscards)
         {
@@ -991,6 +991,11 @@ public partial class MapScreen
 
     private void DrawNumberToken(Hex hex)
     {
+        if (hex.IsDesertified)
+        {
+            DrawDisc(HexLayout.ToWorld(hex.Coords), NumberTokenDiameter, Color.SandyBrown);
+            return;
+        }
         if (hex.NumberToken <= 0) return;
 
         Vector2 center = HexLayout.ToWorld(hex.Coords);
@@ -1028,6 +1033,11 @@ public partial class MapScreen
             RebuildBoardMesh();
         }
 
+        if (snapshot.Exploration is { } exploration)
+        {
+            foreach (var hex in _board.Hexes.Values)
+                hex.IsDesertified = exploration.Deserts.Contains(hex.Coords);
+        }
         ApplyResourceProductionSnapshot(snapshot);
         if (_snapshot?.GameCode != snapshot.GameCode)
         {
@@ -1035,7 +1045,6 @@ public partial class MapScreen
             _collectedTribeNodes.Clear();
             if (_snapshot is not null)
             {
-                _collectedExplorationPaths.Clear();
                 _explorerAnimations.Clear();
             }
             _tribeCounterPlayerCount = null;

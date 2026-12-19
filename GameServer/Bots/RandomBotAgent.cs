@@ -53,6 +53,8 @@ public sealed class RandomBotAgent(Guid playerId, Random? random = null)
             {
                 if (route != null)
                     Emit("ExplorerMoved", new { Id = PlayerId, Route = route });
+                else
+                    Emit("ExplorationChanged", PlayerId);
 
                 var next = state.PendingDecisions.FirstOrDefault(d => d.PlayerId == PlayerId);
                 if (next != null)

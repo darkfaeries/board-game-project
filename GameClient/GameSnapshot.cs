@@ -12,6 +12,7 @@ namespace GameClient;
 /// </summary>
 public sealed class GameSnapshot
 {
+    public ExplorationSnapshot? Exploration { get; set; }
     public List<PlayerSnapshot> Players { get; } = new();
     public string? GameCode { get; set; }
     public Guid? YouPlayerId { get; set; }

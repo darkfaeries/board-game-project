@@ -9,6 +9,53 @@ var factory = new BoardFactory(NullLogger<BoardFactory>.Instance,
     new ArrayHeightSource(NullLogger<ArrayHeightSource>.Instance, heights), NullLoggerFactory.Instance);
 
 CheckLayout(factory.GetClassicBoard());
+CheckExploration(factory.GetBySeed(42));
+
+static void CheckExploration(BoardState board)
+{
+    var state = new GameState(board);
+    var session = new GameSession(NullLogger<GameSession>.Instance, state);
+    var game = new GameService(NullLogger<GameService>.Instance,
+        new PlayerService(NullLogger<PlayerService>.Instance), new BoardService("", NullLogger<BoardService>.Instance));
+    var player = new Player(Guid.NewGuid(), "Explorer", PlayerColor.Red);
+    state.Players.Add(player);
+    state.CurrentPlayerId = player.Id;
+    foreach (var resource in Enum.GetValues<ResourceType>()) player.Resources.Add(resource, 10);
+
+    var middle = board.Nodes.Keys.First(n => n.NodeGetNodeNeighbors()
+        .Count(m => board.Nodes.ContainsKey(m) && !board.BlockedPaths.Contains(new Path(n, m))) >= 2);
+    var ends = middle.NodeGetNodeNeighbors()
+        .Where(m => board.Nodes.ContainsKey(m) && !board.BlockedPaths.Contains(new Path(middle, m))).ToArray();
+    var desert = board.Hexes.Values.First(h => h.Region == Region.Africa);
+    board.ExplorationPaths.Clear();
+    board.ExplorationPaths[new Path(ends[0], middle)] = new(0, 0, default)
+        { ExplorationCounter = new EnemyExplorationCounter() };
+    board.ExplorationPaths[new Path(middle, ends[1])] = new(0, 0, default)
+        { ExplorationCounter = new DesertificationCounter { Terrain = desert.Terrain } };
+    board.ExplorerPositions.Add(ends[0], player.Id);
+
+    var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    ExplorationSnapshot Read() => JsonSerializer.Deserialize<ExplorationSnapshot>(
+        JsonSerializer.Serialize(ExplorationSnapshot.FromState(state), options), options);
+
+    Require(Read().Counters.Length == 2 && Read().Neanderthal != null, "initial counters");
+    game.MoveExplorer(session, player.Id, [ends[0], middle, ends[1]]);
+    var paused = Read();
+    Require(paused.Counters.Length == 1 && paused.Choice.Position.Equals(middle), "pause at first counter");
+    Require(game.SubmitChooseEnemy(session, player.Id, paused.Choice.Id, EnemyType.SabertoothTiger), "choose tiger");
+    var target = board.Hexes.Values.First(h => h.Region == Region.America && !h.Coords.Equals(paused.Tiger));
+    Require(game.SubmitChooseEnemyDestination(session, player.Id, Read().Choice.Id, target.Coords).isSuccess,
+        "move tiger");
+    var next = Read();
+    Require(next.Tiger.Equals(target.Coords) && next.Choice.Terrain == desert.Terrain, "continue to second counter");
+    Require(game.SubmitChooseDesertificationHex(session, player.Id, next.Choice.Id, desert.Coords).isSuccess,
+        "desertification");
+    var done = Read();
+    Require(done.Choice == null && done.Counters.Length == 0 && done.Deserts.Contains(desert.Coords) &&
+        board.ExplorerPositions[ends[1]] == player.Id, "finish on last counter");
+    game.MoveExplorer(session, player.Id, [ends[1], middle, ends[0]]);
+    Require(player.ExplorationCounters.Count == 2 && Read().Choice == null, "no repeat rewards");
+}
 Check(factory.GetEarthBoard(), "Earth");
 foreach (int seed in new[] { 0, 1, -7, 42, 12345, int.MaxValue })
 {

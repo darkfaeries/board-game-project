@@ -41,6 +41,7 @@ public class GameClient : IAsyncDisposable
     public event Action<PlayerTradeRequestedEvent>? PlayerTradeRequested;
     public event Action<BankTradeCompletedEvent>? BankTradeCompleted;
     public event Action<ExplorerCreatedEvent>? ExplorerCreated;
+    public event Action? ExplorationChanged;
     public event Action<ExplorerMovedEvent>? ExplorerMoved;
     public event Action<ExplorerConvertedToCampEvent>? ExplorerConvertedToCamp;
     public event Action<ProgressAdvancedEvent>? ProgressAdvanced;
@@ -313,12 +314,16 @@ public class GameClient : IAsyncDisposable
             if (string.IsNullOrWhiteSpace(_accessToken))
                 return null;
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/api/sessions/{GameCode}/players");
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/api/sessions/{GameCode}/players?includeExploration=true");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
             using var response = await Http.SendAsync(request);
             response.EnsureSuccessStatusCode();
             string json = await response.Content.ReadAsStringAsync();
-            return GameSnapshotParser.ParsePlayers(json, null, null);
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            var snapshot = GameSnapshotParser.ParsePlayers(root.GetProperty("players").GetRawText(), null, null);
+            snapshot.Exploration = root.GetProperty("exploration").Deserialize<ExplorationSnapshot>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            return snapshot;
         }
         catch (Exception ex)
         {
@@ -398,6 +403,19 @@ public class GameClient : IAsyncDisposable
 
     public Task<(bool Ok, string? Error)> CreateExplorerAsync(AxialCoords nodeCoords) =>
         InvokeGameMethodAsync("CreateExplorer", false, nodeCoords);
+
+    public Task<(bool Ok, string? Error)> ResolveExplorationAsync(ExplorationChoice choice, object? value)
+    {
+        string method = choice.Kind switch
+        {
+            nameof(ChooseEnemyDecision) => "SubmitChooseEnemy",
+            nameof(ChooseEnemyDestinationDecision) => "SubmitChooseEnemyDestination",
+            nameof(ChooseStealTargetDecision) => "SubmitChooseStealTarget",
+            nameof(ChooseDesertificationHexDecision) => "SubmitChooseDesertificationHex",
+            _ => throw new ArgumentException("Unknown exploration decision.")
+        };
+        return InvokeGameMethodAsync(method, false, choice.Id, value!);
+    }
 
     public Task<(bool Ok, string? Error)> MoveExplorerAsync(List<AxialCoords> route) =>
         InvokeGameMethodAsync("MoveExplorer", false, route);
@@ -582,6 +600,7 @@ public class GameClient : IAsyncDisposable
             value => PlayerTradeRequested?.Invoke(value));
         _hub.On<BankTradeCompletedEvent>("BankTradeCompleted", value => BankTradeCompleted?.Invoke(value));
         _hub.On<ExplorerCreatedEvent>("ExplorerCreated", value => ExplorerCreated?.Invoke(value));
+        _hub.On<Guid>("ExplorationChanged", _ => ExplorationChanged?.Invoke());
         _hub.On<ExplorerMovedEvent>("ExplorerMoved", value => ExplorerMoved?.Invoke(value));
         _hub.On<ExplorerConvertedToCampEvent>(
             "ExplorerConvertedToCamp",

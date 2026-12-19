@@ -151,6 +151,7 @@ namespace GameClient
                 _snapshotDirty = true;
             };
             _networkClient.ExplorerCreated += _ => _snapshotDirty = true;
+            _networkClient.ExplorationChanged += () => _snapshotDirty = true;
             _networkClient.ExplorerMoved += value =>
             {
                 _explorerMoves.Enqueue((_networkClient.GameCode, value));
@@ -227,6 +228,8 @@ namespace GameClient
                 () => _networkClient.MoveExplorerAsync(route), "Не удалось переместить исследователя", checkWinner: true);
             _mapScreen.ProgressRequested += progressType => _ = RunMapActionAsync(
                 () => _networkClient.AdvanceProgressAsync(progressType), "Не удалось повысить параметр", checkWinner: true);
+            _mapScreen.ExplorationRequested += (choice, value) => _ = RunMapActionAsync(
+                () => _networkClient.ResolveExplorationAsync(choice, value), "Не удалось применить жетон", checkWinner: true);
             _mapScreen.DiscardResourcesRequested += resources => _ = RunMapActionAsync(
                 () => _networkClient.DiscardResourcesDecisionAsync(resources),
                 "Не удалось сбросить ресурсы");

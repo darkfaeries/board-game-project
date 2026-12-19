@@ -696,6 +696,9 @@ partial class GameHub : Hub
             await Clients.Group(code).SendAsync(
                 "ExplorerMoved", new { Id = playerId, Route = moveResult });
 
+        if (moveResult == null)
+            await Clients.Group(code).SendAsync("ExplorationChanged", playerId);
+
         if (decision != null)
             await Clients.Group(code).SendAsync("DesicionRequired", (object)decision);
     }

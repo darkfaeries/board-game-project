@@ -299,6 +299,7 @@ public partial class MapScreen
         }
         if (HasIncomingTradeForMe) DrawIncomingTradePanel();
         DrawMessage();
+        if (MyChoice is { } choice) DrawExplorationChoice(choice);
         if (IsGameOver) DrawVictoryOverlay();
         DrawResourceProductionTooltip();
         _spriteBatch.End();
