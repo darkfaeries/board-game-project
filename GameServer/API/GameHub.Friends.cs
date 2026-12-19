@@ -1,3 +1,4 @@
+using GameDomain.Friendship;
 using Microsoft.AspNetCore.SignalR;
 using GameServer;
 
@@ -78,6 +79,7 @@ partial class GameHub
             _logger.LogWarning(ex, "Failed to process friends presence on disconnect.");
         }
     }
-    
+    public Task InviteFriend(string lobbyCode, Guid friendId) =>
+        FriendAction(userId => _friendService.InviteToLobbyAsync(userId, friendId, lobbyCode));
     
 }
