@@ -58,7 +58,8 @@ namespace GameClient
         private List<FriendDto> _myFriends = new();
         private List<UserSearchResultDto> _searchResults = new();
         private string _searchQueryDraft = "";
-        
+        private List<FriendRequestDto> _friendRequests = new();
+        private List<LobbyInviteDto> _lobbyInvites = new();
         
         private Guid? _myPlayerId;
         private bool _gameStarted;
@@ -193,13 +194,20 @@ namespace GameClient
                 _snapshotDirty = true;
             };
             
-            _networkClient.LobbyInviteReceived += invite =>
+            _networkClient.LobbyInviteReceived += invite => _menuUpdates.Enqueue(() =>
             {
-                _menuUpdates.Enqueue(() =>
-                {
-                    SetRoomMessage($"{invite.FromUsername} приглашает в лобби! Код комнаты: {invite.Code}");
-                });
-            };
+                _lobbyInvites.RemoveAll(i => i.FromUserId == invite.FromUserId);
+                _lobbyInvites.Add(invite);
+                SetRoomMessage($"{invite.FromUsername} приглашает вас в игру");
+            });
+            _networkClient.FriendRequestReceived += request => _menuUpdates.Enqueue(() =>
+            {
+                if (_friendRequests.Any(r => r.RequestId == request.RequestId)) return;
+                _friendRequests.Add(request);
+                if (_appState == AppState.MainMenu && (_roomPage == RoomPage.Home || _roomPage == RoomPage.Requests))
+                    BuildRoomPage();
+            });
+            
             
         }
 

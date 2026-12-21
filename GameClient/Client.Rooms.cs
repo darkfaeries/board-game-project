@@ -9,7 +9,7 @@ namespace GameClient;
 
 public partial class Client
 {
-    private enum RoomPage { Home, Games, Join, Create, Lobby, Settings, Registration, AccountLogin, Friends, AddFriend }
+    private enum RoomPage { Home, Games, Join, Create, Lobby, Settings, Registration, AccountLogin, Friends, AddFriend, Requests, Invites }
     private enum MapChoice { Random, Earth, Standard }
 
     private static readonly Rectangle RoomDesign = new(0, 0, 1672, 941);
@@ -102,6 +102,16 @@ public partial class Client
         _roomMessage = "";
         _roomMessageError = false;
         BuildRoomPage();
+        if (page == RoomPage.Home || page == RoomPage.Requests)
+        {
+            _ = RefreshRequestsAsync(showErrors: page == RoomPage.Requests);
+        }
+        if (page == RoomPage.Home || page == RoomPage.Invites)
+        {
+            _ = RefreshInvitesAsync(showErrors: page == RoomPage.Invites);
+        }
+        if (page == RoomPage.Friends || page == RoomPage.AddFriend)
+            _ = RefreshFriendsAsync();
     }
 
     private void ShowGame()
@@ -144,6 +154,12 @@ public partial class Client
                 OpenRoomPage(RoomPage.Lobby);
                 break;
             case RoomPage.AddFriend:
+                OpenRoomPage(RoomPage.Home);
+                break;
+            case RoomPage.Requests:
+                OpenRoomPage(RoomPage.Home);
+                break;
+            case RoomPage.Invites:
                 OpenRoomPage(RoomPage.Home);
                 break;
         }
@@ -275,6 +291,8 @@ public partial class Client
             _ownsRoom = create;
             _localRoomName = localName;
             _snapshotDirty = true;
+            _lobbyInvites.Clear();
+            _isConnected = true;
             OpenRoomPage(RoomPage.Lobby);
         });
     }
@@ -408,6 +426,74 @@ public partial class Client
             BuildRoomPage();
         });
     }
+    
+    private async Task RefreshRequestsAsync(bool showErrors)
+    {
+        if (!_networkClient.IsSignedInToAccount) return;
+        var result = await _networkClient.GetFriendRequestsAsync();
+
+        _menuUpdates.Enqueue(() =>
+        {
+            if (result.Ok) _friendRequests = result.Value ?? new List<FriendRequestDto>();
+            else if (showErrors) SetRoomMessage(result.Error ?? "Не удалось загрузить заявки", true);
+
+            if (_appState == AppState.MainMenu && (_roomPage == RoomPage.Home || _roomPage == RoomPage.Requests))
+                BuildRoomPage();
+        });
+    }
+
+    private async Task RespondToRequestAsync(FriendRequestDto request, bool accept)
+    {
+        SetRoomMessage(accept ? "Принимаем заявку..." : "Отклоняем заявку...");
+        var result = accept
+            ? await _networkClient.AcceptFriendRequestAsync(request.RequestId)
+            : await _networkClient.DeclineFriendRequestAsync(request.RequestId);
+
+        _menuUpdates.Enqueue(() =>
+        {
+            if (result.Ok)
+            {
+                _friendRequests.RemoveAll(r => r.RequestId == request.RequestId);
+                SetRoomMessage(accept ? $"{request.FromUsername} теперь в друзьях" : "Заявка отклонена");
+            }
+            else
+            {
+                SetRoomMessage(result.Error ?? "Ошибка", true);
+            }
+            BuildRoomPage();
+        });
+    }
+    
+    private async Task RefreshInvitesAsync(bool showErrors)
+    {
+        if (_lobbyInvites.Count == 0) return;
+
+        IReadOnlyList<RoomListing>? rooms = null;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            rooms = await _networkClient.GetRoomsAsync(cts.Token);
+        }
+        catch (Exception) { }
+
+        _menuUpdates.Enqueue(() =>
+        {
+            if (rooms is not null)
+            {
+                var open = new HashSet<string>(rooms.Select(r => r.Code), StringComparer.OrdinalIgnoreCase);
+                _lobbyInvites.RemoveAll(i => !open.Contains(i.Code));
+            }
+            else if (showErrors)
+            {
+                SetRoomMessage("Не удалось проверить приглашения.", true);
+            }
+
+            if (_appState == AppState.MainMenu && (_roomPage == RoomPage.Home || _roomPage == RoomPage.Invites))
+                BuildRoomPage();
+        });
+    }
+    
+    
 }
 
 public sealed record RoomListing(string Code, int Players);

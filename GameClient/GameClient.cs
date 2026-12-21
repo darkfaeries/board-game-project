@@ -50,7 +50,8 @@ public class GameClient : IAsyncDisposable
     public event Action<RoomConnectionState, string?>? RoomConnectionChanged;
     public event Action<InitialPlacementSubmittedEvent>? InitialPlacementSubmitted;
     public event Action<LobbyInviteDto>? LobbyInviteReceived;
-
+    public event Action<FriendRequestDto>? FriendRequestReceived;
+    
 
     public GameClient(
         string baseUrl, ILogger<GameClient> logger, HttpClient? httpClient = null)
@@ -597,6 +598,9 @@ public class GameClient : IAsyncDisposable
             value => InitialPlacementSubmitted?.Invoke(value));
         _hub.On<LobbyInviteDto>("LobbyInviteReceived", 
             value => LobbyInviteReceived?.Invoke(value));
+        _hub.On<FriendRequestDto>("FriendRequestReceived", 
+            value => FriendRequestReceived?.Invoke(value));
+        
         
         await connection.StartAsync();
     }
@@ -763,6 +767,55 @@ public class GameClient : IAsyncDisposable
             return (false, "Не удалось подключиться к серверу. Войдите в аккаунт.", null);
         }
     }
+    
+    public async Task<(bool Ok, string? Error, List<FriendRequestDto>? Value)> GetFriendRequestsAsync()
+    {
+        try
+        {
+            await EnsureConnectedAsync();
+            var list = await _hub!.InvokeAsync<List<FriendRequestDto>>("GetFriendRequests");
+            return (true, null, list);
+        }
+        catch (HubException ex) { return (false, ex.Message, null); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "GetFriendRequests failed");
+            return (false, "Не удалось подключиться к серверу. Войдите в аккаунт.", null);
+        }
+    }
+
+    public async Task<(bool Ok, string? Error)> AcceptFriendRequestAsync(Guid requestId)
+    {
+        try
+        {
+            await EnsureConnectedAsync();
+            await _hub!.InvokeAsync("AcceptFriendRequest", requestId);
+            return (true, null);
+        }
+        catch (HubException ex) { return (false, ex.Message); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "AcceptFriendRequest failed");
+            return (false, "Не удалось подключиться к серверу.");
+        }
+    }
+
+    public async Task<(bool Ok, string? Error)> DeclineFriendRequestAsync(Guid requestId)
+    {
+        try
+        {
+            await EnsureConnectedAsync();
+            await _hub!.InvokeAsync("DeclineFriendRequest", requestId);
+            return (true, null);
+        }
+        catch (HubException ex) { return (false, ex.Message); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "DeclineFriendRequest failed");
+            return (false, "Не удалось подключиться к серверу.");
+        }
+    }
+    
     
     public async Task<(bool Ok, string? Error)> InviteFriendAsync(string lobbyCode, Guid friendId)
     {
