@@ -12,21 +12,34 @@ internal sealed class CounterTextureSet : IDisposable
 
     public CounterTextureSet(GraphicsDevice device, string path, IEnumerable<Color> colors)
     {
+        if (!File.Exists(path))
+            throw new FileNotFoundException($"Missing game-piece asset: {path}. Copy assets/counters with the client.", path);
+
         string maskPath = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!,
             System.IO.Path.GetFileNameWithoutExtension(path) + "_Mask.png");
-        foreach (string required in new[] { path, maskPath })
-            if (!File.Exists(required))
-                throw new FileNotFoundException($"Missing game-piece asset: {required}. Copy assets/counters with the client.", required);
 
         // Explicit no-op processors: dye straight RGB, then premultiply exactly once.
         using var source = Texture2D.FromFile(device, path, _ => { });
-        using var mask = Texture2D.FromFile(device, maskPath, _ => { });
-        if (mask.Width != source.Width || mask.Height != source.Height)
-            throw new InvalidDataException($"Counter mask must match {path}: {maskPath}.");
         var pixels = new Color[source.Width * source.Height];
-        var weights = new Color[pixels.Length];
         source.GetData(pixels);
-        mask.GetData(weights);
+
+        byte[] maskWeights;
+        if (File.Exists(maskPath))
+        {
+            using var mask = Texture2D.FromFile(device, maskPath, _ => { });
+            if (mask.Width != source.Width || mask.Height != source.Height)
+                throw new InvalidDataException($"Counter mask must match {path}: {maskPath}.");
+            var maskColors = new Color[pixels.Length];
+            mask.GetData(maskColors);
+            maskWeights = new byte[pixels.Length];
+            for (int i = 0; i < pixels.Length; i++)
+                maskWeights[i] = maskColors[i].R;
+        }
+        else
+        {
+            maskWeights = BuildFallbackStoneMask(pixels);
+        }
+
         Rectangle bounds = VisibleBounds(pixels, source.Width, source.Height);
         try
         {
@@ -34,11 +47,34 @@ internal sealed class CounterTextureSet : IDisposable
             {
                 var dyed = new Color[pixels.Length];
                 for (int i = 0; i < pixels.Length; i++)
-                    dyed[i] = Dye(pixels[i], weights[i].R, color);
+                    dyed[i] = Dye(pixels[i], maskWeights[i], color);
                 _textures.Add(color, CreateTexture(device, dyed, source.Width, bounds));
             }
         }
         catch { Dispose(); throw; }
+    }
+
+    private static byte[] BuildFallbackStoneMask(Color[] pixels)
+    {
+        var weights = new byte[pixels.Length];
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            Color p = pixels[i];
+            if (p.A < 8) continue;
+
+            float r = p.R / 255f;
+            float g = p.G / 255f;
+            float b = p.B / 255f;
+            float maxC = MathF.Max(r, MathF.Max(g, b));
+            float minC = MathF.Min(r, MathF.Min(g, b));
+            float luma = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+            float sat = maxC > 0.001f ? (maxC - minC) / maxC : 0f;
+
+            float lightScore = MathHelper.Clamp((luma - 0.54f) / 0.20f, 0f, 1f);
+            float neutralScore = MathHelper.Clamp((0.36f - sat) / 0.14f, 0f, 1f);
+            weights[i] = (byte)MathF.Round(lightScore * neutralScore * 255f);
+        }
+        return weights;
     }
 
     internal static Color Dye(Color source, byte mask, Color playerColor)

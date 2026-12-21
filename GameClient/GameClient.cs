@@ -292,6 +292,24 @@ public class GameClient : IAsyncDisposable
         return rooms.OfType<RoomListing>().ToArray();
     }
 
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    public async Task<IReadOnlyList<AchievementUnlockedEvent>> GetMyAchievementsAsync(CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(_accessToken))
+            throw new InvalidOperationException("Authenticate before requesting achievements.");
+
+        using var request = RoomRequest("api/achievements/me");
+        using var response = await Http.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        string json = await response.Content.ReadAsStringAsync(cancellationToken);
+        return JsonSerializer.Deserialize<List<AchievementUnlockedEvent>>(json, JsonOptions)
+            ?? new List<AchievementUnlockedEvent>();
+    }
+
     private HttpRequestMessage RoomRequest(string path)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/{path}");

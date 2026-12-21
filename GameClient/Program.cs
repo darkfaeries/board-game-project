@@ -2,11 +2,15 @@ using GameClient;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using System.Runtime.InteropServices;
 
 // Set before SDL creates its first window: prevent Windows DPI virtualization
 // from stretching a low-resolution framebuffer on high-DPI monitors.
 if (OperatingSystem.IsWindows())
+{
+    WinDpi.EnablePerMonitorV2();
     Environment.SetEnvironmentVariable("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
+}
 
 var renderTest = args.FirstOrDefault(arg => arg.StartsWith("--map-render-test=", StringComparison.Ordinal));
 if (renderTest is not null)
@@ -53,4 +57,28 @@ try
 finally
 {
     await host.StopAsync();
+}
+
+static partial class WinDpi
+{
+    private static readonly IntPtr PerMonitorAwareV2 = new(-4);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDPIAware();
+
+    public static void EnablePerMonitorV2()
+    {
+        try
+        {
+            if (!SetProcessDpiAwarenessContext(PerMonitorAwareV2))
+                SetProcessDPIAware();
+        }
+        catch
+        {
+            // Ignore on older Windows versions lacking the API.
+        }
+    }
 }
