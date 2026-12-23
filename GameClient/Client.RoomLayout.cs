@@ -249,7 +249,14 @@ public partial class Client
         int accessY = create ? 570 : 308;
         if (create)
         {
-            RoomText(root, "Тип карты", new Rectangle(343, 281, 986, 43), 35, false);
+            RoomText(root, "Тип карты", new Rectangle(343, 281, 330, 43), 35, false);
+            if (_mapDraft == MapChoice.Random)
+            {
+                RoomText(root, "Seed", new Rectangle(755, 281, 90, 43), 31, false);
+                var seed = RoomInput(root, new TextBox(), new Rectangle(850, 278, 479, 48),
+                    _mapSeedDraft, "Пусто — случайный seed", !_roomBusy);
+                seed.TextChanged += (_, e) => _mapSeedDraft = e.NewValue;
+            }
             for (int i = 0; i < RoomMaps.Length; i++)
             {
                 var (type, title, preview) = RoomMaps[i];

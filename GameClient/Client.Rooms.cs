@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
@@ -29,6 +30,7 @@ public partial class Client
     private bool _ownsRoom;
     private bool _privateDraft;
     private MapChoice _mapDraft;
+    private string _mapSeedDraft = "";
     private string _roomMessage = "";
     private bool _roomMessageError;
     private string _roomNameDraft = "";
@@ -207,6 +209,7 @@ public partial class Client
         _createReturnPage = _roomPage;
         _privateDraft = false;
         _mapDraft = MapChoice.Standard;
+        _mapSeedDraft = "";
         _roomNameDraft = "";
         OpenRoomPage(RoomPage.Create);
     }
@@ -237,6 +240,18 @@ public partial class Client
         _roomsRequest = null;
         string name = create ? _roomNameDraft.Trim() : "";
         if (!ValidateRoomName(name)) return;
+
+        int? seed = null;
+        if (create && _mapDraft == MapChoice.Random && !string.IsNullOrWhiteSpace(_mapSeedDraft))
+        {
+            if (!int.TryParse(_mapSeedDraft, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedSeed))
+            {
+                SetRoomMessage("Введите seed от −2147483648 до 2147483647.", true);
+                return;
+            }
+            seed = parsedSeed;
+        }
+
         bool nameSaved = false;
         await RunRoomRequest(create ? "Создаём комнату…" : "Подключаемся…", async () =>
         {
@@ -249,7 +264,7 @@ public partial class Client
                     MapChoice.Random => MapType.BySeed,
                     MapChoice.Earth => MapType.Earth,
                     _ => MapType.Classic
-                });
+                }, seed);
                 if (!created.Ok) return created.Error ?? "Не удалось создать комнату.";
                 code = _networkClient.GameCode;
             }
