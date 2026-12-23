@@ -30,6 +30,7 @@ public class GameClient : IAsyncDisposable
     public bool IsConnected => _hub?.State == HubConnectionState.Connected;
     public RoomConnectionState RoomConnection => _roomConnection;
 
+    public event Action? RoomNameChanged;
     public event Action<int>? PlayerCountChanged;
     public event Action<List<PlayerDto>>? PlayerListChanged;
     public event Action<GameStartedEvent>? GameStarted;
@@ -269,17 +270,20 @@ public class GameClient : IAsyncDisposable
         if (document.RootElement.ValueKind != JsonValueKind.Object)
             throw new JsonException("Expected a dictionary of sessions.");
 
-        var codes = document.RootElement.EnumerateObject()
-            .Select(room => room.Name)
-            .Where(code => code.Length == SessionCodeInput.CodeLength && code.All(char.IsAsciiHexDigit))
-            .OrderBy(code => code, StringComparer.Ordinal)
+        var listedRooms = document.RootElement.EnumerateObject()
+            .Where(room => room.Name.Length == SessionCodeInput.CodeLength && room.Name.All(char.IsAsciiHexDigit))
+            .OrderBy(room => room.Name, StringComparer.Ordinal)
             .ToArray();
-        var rooms = new RoomListing?[codes.Length];
-        await Parallel.ForEachAsync(Enumerable.Range(0, codes.Length),
+        var rooms = new RoomListing?[listedRooms.Length];
+        await Parallel.ForEachAsync(Enumerable.Range(0, listedRooms.Length),
             new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = 6 },
             async (index, token) =>
             {
-                var code = codes[index];
+                var room = listedRooms[index];
+                var code = room.Name;
+                string? name = room.Value.ValueKind == JsonValueKind.Object &&
+                    room.Value.TryGetProperty("name", out var value) && value.ValueKind == JsonValueKind.String
+                    ? value.GetString() : null;
                 using var playersRequest = RoomRequest($"api/sessions/{code}/players");
                 using var players = await Http.SendAsync(playersRequest, token);
                 if (players.StatusCode == System.Net.HttpStatusCode.NotFound) return;
@@ -288,9 +292,28 @@ public class GameClient : IAsyncDisposable
                     await players.Content.ReadAsStringAsync(token), null, null);
                 if (snapshot.Players.Count > 0 && snapshot.Players.All(player =>
                         player.Camps.Count == 0 && player.Explorers.Count == 0))
-                    rooms[index] = new RoomListing(code, snapshot.Players.Count);
+                    rooms[index] = new RoomListing(code, snapshot.Players.Count, name);
             });
         return rooms.OfType<RoomListing>().ToArray();
+    }
+
+    public async Task<bool> SetRoomNameAsync(string name)
+    {
+        if (GameCode is not { } code || string.IsNullOrWhiteSpace(_accessToken)) return false;
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/api/sessions/{code}/name");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+        request.Content = JsonContent.Create(name);
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var response = await Http.SendAsync(request, timeout.Token);
+            return response.IsSuccessStatusCode;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Failed to set the name of room {Code}", code);
+            return false;
+        }
     }
 
     private HttpRequestMessage RoomRequest(string path)
@@ -306,7 +329,7 @@ public class GameClient : IAsyncDisposable
     /// </summary>
     public async Task<GameSnapshot?> GetSnapshotAsync()
     {
-        if (string.IsNullOrWhiteSpace(GameCode))
+        if (GameCode is not { } code || string.IsNullOrWhiteSpace(code))
             return null;
 
         try
@@ -314,7 +337,7 @@ public class GameClient : IAsyncDisposable
             if (string.IsNullOrWhiteSpace(_accessToken))
                 return null;
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/api/sessions/{GameCode}/players?includeExploration=true");
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/api/sessions/{code}/players?includeExploration=true");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
             using var response = await Http.SendAsync(request);
             response.EnsureSuccessStatusCode();
@@ -322,6 +345,10 @@ public class GameClient : IAsyncDisposable
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement;
             var snapshot = GameSnapshotParser.ParsePlayers(root.GetProperty("players").GetRawText(), null, null);
+            if (root.TryGetProperty("roomName", out var roomName) && roomName.ValueKind == JsonValueKind.String)
+                snapshot.RoomName = roomName.GetString();
+            await Task.WhenAll(snapshot.Players.Where(player => player.VictoryPoints == null)
+                .Select(player => ReadVictoryPointsAsync(code, player)));
             snapshot.Exploration = root.GetProperty("exploration").Deserialize<ExplorationSnapshot>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
             return snapshot;
         }
@@ -329,6 +356,22 @@ public class GameClient : IAsyncDisposable
         {
             _logger.LogError(ex, "Failed to fetch session players");
             return null;
+        }
+    }
+
+    private async Task ReadVictoryPointsAsync(string code, PlayerSnapshot player)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        try
+        {
+            using var request = RoomRequest($"api/sessions/{code}/players/{player.Id}/victory-points");
+            using var response = await Http.SendAsync(request, timeout.Token);
+            if (response.IsSuccessStatusCode)
+                player.VictoryPoints = await response.Content.ReadFromJsonAsync<int?>(timeout.Token);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            _logger.LogDebug(ex, "Failed to read victory points for room {Code}", code);
         }
     }
 
@@ -566,6 +609,7 @@ public class GameClient : IAsyncDisposable
             return Task.CompletedTask;
         };
 
+        _hub.On("RoomNameChanged", () => RoomNameChanged?.Invoke());
         _hub.On<JsonElement>("PlayerCountChanged", payload =>
         {
             if (payload.ValueKind == JsonValueKind.Array)

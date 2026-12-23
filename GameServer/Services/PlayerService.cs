@@ -132,6 +132,9 @@ public class PlayerService : IPlayerService
             return false;
         }
 
+        if (sourcePlayerId == targetPlayerId || !TradeDecision.HasValidResources(offeredResources, requestedResources))
+            return false;
+
         if (!sourcePlayer.Resources.CanAfford(offeredResources))
         {
             _logger.LogWarning($"Source player {sourcePlayerId} cannot afford the offered resources.");
@@ -144,11 +147,15 @@ public class PlayerService : IPlayerService
             return false;
         }
 
-        SpendResources(session, sourcePlayerId, offeredResources);
-        AddResources(session, sourcePlayerId, requestedResources);
+        if (offeredResources.Count > 0)
+            SpendResources(session, sourcePlayerId, offeredResources);
+        if (requestedResources.Count > 0)
+            SpendResources(session, targetPlayerId, requestedResources);
 
-        SpendResources(session, targetPlayerId, requestedResources);
-        AddResources(session, targetPlayerId, offeredResources);
+        if (requestedResources.Count > 0)
+            AddResources(session, sourcePlayerId, requestedResources);
+        if (offeredResources.Count > 0)
+            AddResources(session, targetPlayerId, offeredResources);
 
         _logger.LogInformation($"Trade completed between players {sourcePlayerId} and {targetPlayerId}.");
         return true;
@@ -196,7 +203,7 @@ public class PlayerService : IPlayerService
             throw new KeyNotFoundException($"Player with ID {playerId} not found.");
         }
 
-        var isWinner = session.CalculateVictoryPoints(playerId);
+        var isWinner = session.CalculateVictoryPoints(playerId) >= GameConstants.VictoryPointsToWin;
         _logger.LogInformation($"Checked win condition for player {playerId}: {isWinner}.");
         return isWinner;
     }

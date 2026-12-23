@@ -101,12 +101,11 @@ public sealed class RandomBotAgent(Guid playerId, Random? random = null)
             {
                 var source = state.GetPlayer(trade.SourcePlayerId);
 
-                var valid = trade.OfferedResources.Count > 0 && trade.RequestedResources.Count > 0 &&
-                    trade.OfferedResources.Values.All(n => n > 0) && trade.RequestedResources.Values.All(n => n > 0);
-
-                var accept = valid && source != null &&
+                bool accept = TradeDecision.HasValidResources(trade.OfferedResources, trade.RequestedResources) &&
+                    source != null && source.Resources.CanAfford(trade.OfferedResources) &&
                     player.Resources.CanAfford(trade.RequestedResources) &&
-                    _random.Next(2) == 0;
+                    (trade.RequestedResources.Count == 0 ||
+                        (trade.OfferedResources.Count > 0 && _random.Next(2) == 0));
 
                 LogAction("RespondToTrade", new {
                     trade.TradeId,

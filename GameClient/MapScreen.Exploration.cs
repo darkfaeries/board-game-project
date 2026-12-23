@@ -100,31 +100,8 @@ public partial class MapScreen
 
     private void DrawEnemy(AxialCoords coords, bool tiger)
     {
-        var center = HexLayout.ToWorld(coords) + new Vector2(.51f, 0);
-        var skin = tiger ? Color.DarkOrange : Color.BurlyWood;
-        DrawDisc(center, .67f, PieceOutline);
-        DrawDisc(center, .60f, tiger ? TradeGold : Color.CadetBlue);
-        DrawDisc(center, .51f, tiger ? skin : Color.SaddleBrown);
-        if (!tiger) DrawDisc(center, .37f, skin);
-        foreach (int side in new[] { -1, 1 })
-        {
-            Vector2 At(float x, float y) => center + new Vector2(side * x, y);
-            if (tiger)
-            {
-                DrawDisc(At(.19f, -.19f), .17f, PieceOutline);
-                DrawDisc(At(.19f, -.19f), .10f, skin);
-                DrawLine(At(.08f, -.23f), At(.04f, -.11f), .045f, PieceOutline);
-                DrawDisc(At(.065f, .09f), .15f, Color.Ivory);
-                DrawLine(At(.09f, .12f), At(.09f, .24f), .045f, Color.Ivory);
-            }
-            else
-            {
-                DrawLine(At(.16f, -.09f), At(0, -.05f), .07f, PieceOutline);
-                DrawDisc(At(.065f, .15f), .17f, Color.SaddleBrown);
-            }
-            DrawDisc(At(.10f, -.015f), .065f, PieceOutline);
-        }
-        DrawDisc(center + new Vector2(0, .05f), .09f, tiger ? PieceOutline : Color.Peru);
+        var center = HexLayout.ToWorld(coords) + new Vector2(.39f, 0);
+        DrawPieceTexture(tiger ? _tigerTexture : _neanderthalTexture, center, .82f);
     }
 
     private bool CanTarget(ExplorationChoice choice, Hex hex)

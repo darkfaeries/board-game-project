@@ -10,6 +10,9 @@ public partial class MapScreen
     private CounterTextureSet _campTextures = null!;
     private CounterTextureSet _explorerTextures = null!;
 
+    private Texture2D _tigerTexture = null!;
+    private Texture2D _neanderthalTexture = null!;
+
     private void LoadPieceTextures()
     {
         string directory = System.IO.Path.Combine(AppContext.BaseDirectory, "assets", "counters");
@@ -19,8 +22,16 @@ public partial class MapScreen
         {
             _explorerTextures = new CounterTextureSet(_graphicsDevice,
                 System.IO.Path.Combine(directory, "Explorer.png"), colors);
+            _tigerTexture = CounterTextureSet.LoadOriginal(_graphicsDevice, System.IO.Path.Combine(directory, "Tiger.png"));
+            _neanderthalTexture = CounterTextureSet.LoadOriginal(_graphicsDevice, System.IO.Path.Combine(directory, "Neanderthal.png"));
         }
-        catch { _campTextures.Dispose(); throw; }
+        catch
+        {
+            _tigerTexture?.Dispose();
+            _explorerTextures?.Dispose();
+            _campTextures.Dispose();
+            throw;
+        }
 
         // Reuse the avatar's soft silhouette masks and palette, generated only at load time.
         Color sampleColor = colors[0];

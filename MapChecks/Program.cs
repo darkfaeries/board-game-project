@@ -10,6 +10,43 @@ var factory = new BoardFactory(NullLogger<BoardFactory>.Instance,
 
 CheckLayout(factory.GetClassicBoard());
 CheckExploration(factory.GetBySeed(42));
+CheckGifts(factory.GetClassicBoard());
+
+static void CheckGifts(BoardState board)
+{
+    var state = new GameState(board);
+    var session = new GameSession(NullLogger<GameSession>.Instance, state);
+    var players = new PlayerService(NullLogger<PlayerService>.Instance);
+    var game = new GameService(NullLogger<GameService>.Instance, players,
+        new BoardService("", NullLogger<BoardService>.Instance));
+    var sender = new Player(Guid.NewGuid(), "Sender", PlayerColor.Red);
+    var recipient = new Player(Guid.NewGuid(), "Recipient", PlayerColor.Blue);
+    state.Players.AddRange([sender, recipient]);
+    var bone = new Dictionary<ResourceType, int> { [ResourceType.Bone] = 1 };
+
+    var gift = game.TradeWithPlayer(session, sender.Id, recipient.Id, bone, []);
+    Require(game.SubmitTradeDecision(session, gift, true), "accept gift");
+    Require(sender.Resources.Get(ResourceType.Bone) == 0 &&
+        recipient.Resources.Get(ResourceType.Bone) == 2, "transfer gift once");
+    Require(!game.SubmitTradeDecision(session, gift, true), "reject duplicate gift acceptance");
+
+    var request = game.TradeWithPlayer(session, sender.Id, recipient.Id, [], bone);
+    Require(game.SubmitTradeDecision(session, request, true), "accept resource request");
+    Require(sender.Resources.Get(ResourceType.Bone) == 1 &&
+        recipient.Resources.Get(ResourceType.Bone) == 1, "transfer requested resource");
+
+    var declined = game.TradeWithPlayer(session, sender.Id, recipient.Id, bone, []);
+    Require(game.SubmitTradeDecision(session, declined, false) &&
+        sender.Resources.Get(ResourceType.Bone) == 1, "declined gift leaves resources unchanged");
+    Require(!players.TradeWithPlayer(session, sender.Id, recipient.Id, [], []), "reject empty trade");
+    Require(!players.TradeWithPlayer(session, sender.Id, recipient.Id,
+        new() { [ResourceType.Meat] = 1 }, bone) &&
+        recipient.Resources.Get(ResourceType.Bone) == 1, "failed trade leaves balances unchanged");
+
+    Require(players.TradeWithPlayer(session, sender.Id, recipient.Id, bone,
+        new() { [ResourceType.Hides] = 1 }) && sender.Resources.Get(ResourceType.Hides) == 2 &&
+        recipient.Resources.Get(ResourceType.Bone) == 2, "regular trade still works");
+}
 
 static void CheckExploration(BoardState board)
 {

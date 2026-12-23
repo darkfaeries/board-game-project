@@ -125,7 +125,7 @@ public partial class Client
         {
             var room = rooms[_roomListPage * RoomRowsPerPage + i];
             int y = 321 + i * 81;
-            RoomText(root, $"Комната {room.Code}", new Rectangle(322, y, 415, 73), 36, false);
+            RoomText(root, room.DisplayName, new Rectangle(322, y, 415, 73), 36, false);
             RoomText(root, "Открытая", new Rectangle(753, y, 232, 73), 31);
             RoomText(root, $"{room.Players}/{GameConstants.MaxPlayers}", new Rectangle(994, y, 137, 73), 32);
             RoomButton(root, new Rectangle(1144, y + 6, 217, 62),
@@ -244,7 +244,7 @@ public partial class Client
         RoomFrame(root, new Rectangle(264, 54, 1144, 842), create ? "Создать комнату" : "Настройки комнаты");
         RoomText(root, "Название комнаты", new Rectangle(343, 153, 980, 48), 35, false);
         var name = RoomInput(root, new TextBox(), new Rectangle(343, 203, 986, 64),
-            _roomNameDraft, "Название видно в вашем окне", !_roomBusy);
+            _roomNameDraft, "Название комнаты", !_roomBusy);
         name.TextChanged += (_, e) => _roomNameDraft = e.NewValue;
         int accessY = create ? 570 : 308;
         if (create)
@@ -274,7 +274,7 @@ public partial class Client
                 "", "Пароль будет доступен после обновления сервера", false);
 
         string hint = _privateDraft ? "Сервер пока поддерживает только открытые комнаты." :
-            "Название комнаты видно только в вашем окне.";
+            "";
         RoomNotice(root, new Rectangle(343, _privateDraft && create ? 733 : 707, 986, 43), hint);
         bool canSave = !_roomBusy && !_privateDraft;
         RoomButton(root, new Rectangle(340, 784, 433, 77), "Отмена", RoomBack, !_roomBusy);
@@ -282,11 +282,7 @@ public partial class Client
             () =>
             {
                 if (create) _ = EnterRoomAsync(null, create: true);
-                else
-                {
-                    _localRoomName = _roomNameDraft.Trim();
-                    OpenRoomPage(RoomPage.Lobby);
-                }
+                else _ = SaveRoomNameAsync();
             }, canSave, true);
     }
 

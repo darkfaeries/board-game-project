@@ -42,7 +42,8 @@ public partial class Client
         LoadRoomArt();
         _roomCanvas = new RenderTarget2D(GraphicsDevice, RoomDesign.Width, RoomDesign.Height);
         _roomBatch = new SpriteBatch(GraphicsDevice);
-        _roomDesktop = new Desktop { BoundsFetcher = () => RoomDesign };
+        _roomDesktop = new Desktop { BoundsFetcher = () => RoomDesign, HasExternalTextInput = true };
+        Window.TextInput += OnRoomTextInput;
         MyraEnvironment.MouseInfoGetter = () =>
         {
             var mouse = MyraEnvironment.DefaultMouseInfoGetter();
@@ -69,6 +70,12 @@ public partial class Client
                 _menuUpdates.Enqueue(SubmitAccountForm);
         };
         OpenRoomPage(RoomPage.Home);
+    }
+
+    private void OnRoomTextInput(object? sender, TextInputEventArgs args)
+    {
+        if (IsActive && _appState == AppState.MainMenu && !_roomBusy && !char.IsControl(args.Character))
+            _roomDesktop.OnChar(args.Character);
     }
 
     private void DrawRoomUi()
@@ -228,7 +235,9 @@ public partial class Client
         if (_roomBusy || _isConnected || (create && _privateDraft)) return;
         _roomsRequest?.Cancel();
         _roomsRequest = null;
-        string localName = create ? _roomNameDraft.Trim() : "";
+        string name = create ? _roomNameDraft.Trim() : "";
+        if (!ValidateRoomName(name)) return;
+        bool nameSaved = false;
         await RunRoomRequest(create ? "Создаём комнату…" : "Подключаемся…", async () =>
         {
             var auth = await _networkClient.AuthenticateGuestAsync(_playerName);
@@ -246,12 +255,35 @@ public partial class Client
             }
             if (string.IsNullOrEmpty(code)) return "Сервер не вернул код комнаты.";
             var joined = await _networkClient.ConnectAsync(code, _playerName);
-            return joined.IsSuccess ? null : joined.Error ?? "Не удалось подключиться к комнате.";
+            if (!joined.IsSuccess) return joined.Error ?? "Не удалось подключиться к комнате.";
+            nameSaved = name.Length == 0 || await _networkClient.SetRoomNameAsync(name);
+            return null;
         }, () =>
         {
             _isConnected = true;
             _ownsRoom = create;
-            _localRoomName = localName;
+            _localRoomName = nameSaved ? name : "";
+            _snapshotDirty = true;
+            OpenRoomPage(RoomPage.Lobby);
+            if (!nameSaved) SetRoomMessage("Не удалось сохранить название комнаты.", true);
+        });
+    }
+
+    private bool ValidateRoomName(string name)
+    {
+        if (name.Length <= GameConstants.MaxRoomNameLength) return true;
+        SetRoomMessage($"Максимальная длина названия — {GameConstants.MaxRoomNameLength} символов.", true);
+        return false;
+    }
+
+    private Task SaveRoomNameAsync()
+    {
+        string name = _roomNameDraft.Trim();
+        if (!ValidateRoomName(name)) return Task.CompletedTask;
+        return RunRoomRequest("Сохраняем название…", async () =>
+            await _networkClient.SetRoomNameAsync(name) ? null : "Не удалось сохранить название комнаты.", () =>
+        {
+            _localRoomName = name;
             _snapshotDirty = true;
             OpenRoomPage(RoomPage.Lobby);
         });
@@ -340,6 +372,11 @@ public partial class Client
     {
         bool changed = !_roomPlayers.Select(p => (p.Id, p.Name, p.Color))
             .SequenceEqual(snapshot.Players.Select(p => (p.Id, p.Name, p.Color)));
+        if (snapshot.RoomName is { } name && name != _localRoomName)
+        {
+            _localRoomName = name;
+            changed = true;
+        }
         _roomPlayers = snapshot.Players;
         if (changed && _appState == AppState.MainMenu && _roomPage == RoomPage.Lobby)
             BuildRoomPage();
@@ -359,4 +396,7 @@ public partial class Client
     }
 }
 
-public sealed record RoomListing(string Code, int Players);
+public sealed record RoomListing(string Code, int Players, string? Name)
+{
+    public string DisplayName => string.IsNullOrWhiteSpace(Name) || Name == Code ? $"Комната {Code}" : Name;
+}

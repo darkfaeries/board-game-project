@@ -46,6 +46,17 @@ internal sealed class CounterTextureSet : IDisposable
         catch { Dispose(); throw; }
     }
 
+    public static Texture2D LoadOriginal(GraphicsDevice device, string path)
+    {
+        using var source = Texture2D.FromFile(device, path, _ => { });
+        var pixels = new Color[source.Width * source.Height];
+        source.GetData(pixels);
+        var bounds = VisibleBounds(pixels, source.Width, source.Height);
+        for (int i = 0; i < pixels.Length; i++)
+            pixels[i] = Color.FromNonPremultiplied(pixels[i].ToVector4());
+        return CreateTexture(device, pixels, source.Width, bounds);
+    }
+
     internal static Color Dye(Color source, byte mask, Color playerColor)
     {
         Vector3 rgb = new(source.R / 255f, source.G / 255f, source.B / 255f);

@@ -84,6 +84,7 @@ namespace GameClient
             // Укажите URL вашего SignalR хаба
             _networkClient = networkClient ?? new GameClient("http://localhost:5285", NullLogger<GameClient>.Instance);
 
+            _networkClient.RoomNameChanged += () => _snapshotDirty = true;
             _networkClient.PlayerCountChanged += _ => _snapshotDirty = true;
             _networkClient.PlayerReconnected += _ => _snapshotDirty = true;
             _networkClient.RoomConnectionChanged += (state, error) => _menuUpdates.Enqueue(() =>
@@ -245,6 +246,7 @@ namespace GameClient
 
         protected override void UnloadContent()
         {
+            Window.TextInput -= OnRoomTextInput;
             _mapScreen?.UnloadContent();
             base.UnloadContent();
         }

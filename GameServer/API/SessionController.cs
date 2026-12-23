@@ -1,6 +1,9 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
 using GameServer;
+using Microsoft.AspNetCore.SignalR;
+using System.Security.Claims;
+using WebAPI.API;
 
 namespace WebAPI.API.V1;
 
@@ -18,6 +21,44 @@ public class SessionController(IGameStore store) : ControllerBase
             return NotFound();
         }
         return Ok(session);
+    }
+
+    [HttpPost("{code}/name")]
+    public async Task<IActionResult> SetSessionName(string code, [FromBody] string name,
+        [FromServices] IServiceProvider services)
+    {
+        var session = store.GetSession(code);
+        if (session == null) return NotFound();
+
+        var user = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        name = name.Trim();
+        if (name.Length > GameConstants.MaxRoomNameLength) return BadRequest();
+
+        lock (session.Gate)
+        {
+            var state = session.GetGameState();
+            if (!Guid.TryParse(user, out var owner) || state.Players.FirstOrDefault()?.Id != owner)
+                return Forbid();
+            if (state.Status != GameStatus.WaitingForPlayers) return Conflict();
+            session.Name = name;
+        }
+
+        var hub = services.GetRequiredService<IHubContext<GameHub>>();
+        await hub.Clients.Group(code).SendAsync("RoomNameChanged");
+        return Ok();
+    }
+
+    [HttpGet("{code}/players/{playerId}/victory-points")]
+    public IActionResult GetVictoryPoints(string code, Guid playerId)
+    {
+        var session = store.GetSession(code);
+        if (session == null) return NotFound();
+
+        lock (session.Gate)
+        {
+            if (session.GetGameState().GetPlayer(playerId) == null) return NotFound();
+            return Ok(session.CalculateVictoryPoints(playerId));
+        }
     }
 
     [HttpGet("{code}/board")]
@@ -51,6 +92,7 @@ public class SessionController(IGameStore store) : ControllerBase
                 player.Resources,
                 player.Progress,
                 player.TribesCollected,
+                VictoryPoints = session.CalculateVictoryPoints(player.Id),
                 CampPositions = state.Board.CampPositions
                     .Where(position => position.Value == player.Id)
                     .Select(position => position.Key).ToArray(),
@@ -60,7 +102,7 @@ public class SessionController(IGameStore store) : ControllerBase
             }).ToArray();
 
             if (includeExploration)
-                return Ok(new { players, exploration = ExplorationSnapshot.FromState(state) });
+                return Ok(new { players, exploration = ExplorationSnapshot.FromState(state), roomName = session.Name });
 
             return Ok(players);
         }

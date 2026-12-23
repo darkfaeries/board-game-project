@@ -225,6 +225,8 @@ public partial class MapScreen
         _ring?.Dispose();
         _campTextures?.Dispose();
         _explorerTextures?.Dispose();
+        _tigerTexture?.Dispose();
+        _neanderthalTexture?.Dispose();
         foreach (var mesh in _terrainMeshes.Values)
             mesh.Dispose();
         foreach (var texture in _terrainTextures.Values)
@@ -286,13 +288,13 @@ public partial class MapScreen
         _regularPathMesh = regularPaths.Build(_graphicsDevice);
         _explorationPathMesh = explorationPaths.Build(_graphicsDevice);
 
-        // Include off-tile graph vertices and marker extents in the fit, without
-        // changing the camera whenever a tribe counter is collected.
+        // A camp or explorer can occupy an edge node. Fit the full piece and its glow.
+        var pieceMargin = new Vector2(Math.Max(CampSize, ExplorerSize) / 2f + .12f);
         foreach (var node in _board.Nodes.Values)
         {
             Vector2 position = HexLayout.ToWorld(node.Coords);
-            mb.IncludePoint(position - new Vector2(0.22f));
-            mb.IncludePoint(position + new Vector2(0.22f));
+            mb.IncludePoint(position - pieceMargin);
+            mb.IncludePoint(position + pieceMargin);
         }
         _boardMin = mb.Min;
         _boardMax = mb.Max;
@@ -895,9 +897,9 @@ public partial class MapScreen
                 ShowMessage("Выберите игрока для обмена.");
                 return;
             }
-            if (request.Count == 0)
+            if (offer.Count == 0 && request.Count == 0)
             {
-                ShowMessage("Выберите ресурсы, которые хотите попросить.");
+                ShowMessage("Выберите хотя бы один ресурс.");
                 return;
             }
             if (offer.Keys.Any(request.ContainsKey))
@@ -999,6 +1001,9 @@ public partial class MapScreen
         if (hex.NumberToken <= 0) return;
 
         Vector2 center = HexLayout.ToWorld(hex.Coords);
+        if (_snapshot?.Exploration is { } state &&
+            (hex.Coords.Equals(state.Tiger) || hex.Coords.Equals(state.Neanderthal)))
+            center.X -= .38f;
         float productionAlpha = ProductionTokenAlpha(hex.Coords);
         if (productionAlpha > 0)
             DrawDisc(center, NumberTokenDiameter * 1.3f, ResourceGlowColor * (.35f * productionAlpha));

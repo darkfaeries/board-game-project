@@ -5,6 +5,8 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
     public object Gate { get; } = new();
     public string Code { get; } = Guid.NewGuid().ToString("N")[..6].ToUpper();
 
+    public string Name { get; set; } = "";
+
     public bool JoinSession(Player new_player)
     {
         if (gameState.Players.Any(p => p.Name.Equals(new_player.Name, StringComparison.OrdinalIgnoreCase)))
@@ -153,11 +155,11 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
     public Player[] GetPlayers() => gameState.Players.ToArray();
     public GameState GetGameState() => gameState;
     
-    public bool CalculateVictoryPoints(Guid playerId)
+    public int CalculateVictoryPoints(Guid playerId)
     {
         int victoryPoints = 0;
         var player = gameState.GetPlayer(playerId);
-        if (player == null) return false;
+        if (player == null) return 0;
         victoryPoints += player.TribesCollected.Count;
         foreach (ProgressType progressType in Enum.GetValues<ProgressType>())
         {
@@ -184,6 +186,6 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
             victoryPoints += 2;
         }
 
-        return victoryPoints >= GameConstants.VictoryPointsToWin;
+        return victoryPoints;
     }
 }

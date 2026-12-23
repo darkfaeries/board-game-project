@@ -47,7 +47,7 @@ public partial class MapScreen
         if (!CanTrade || HasPendingTrade || _snapshot?.You is not { } me ||
             _tradeOffer.Any(p => p.Value > me.Resource(p.Key))) return false;
         if (_tradeMode == TradeMode.Bank) return _tradeOffer.Count == 3;
-        return target != null && _tradeRequest.Count > 0 &&
+        return target != null && (_tradeOffer.Count > 0 || _tradeRequest.Count > 0) &&
             _tradeRequest.All(p => p.Value <= target.Resource(p.Key) && !_tradeOffer.ContainsKey(p.Key));
     }
 
@@ -169,7 +169,12 @@ public partial class MapScreen
             else DrawTradeAmount(row, resource, true, target, mouse);
         }
 
-        string action = bank ? "Обменять" : "Предложить обмен";
+        string action = bank ? "Обменять" : (_tradeOffer.Count, _tradeRequest.Count) switch
+        {
+            (> 0, 0) => "Предложить подарок",
+            (0, > 0) => "Попросить ресурсы",
+            _ => "Предложить обмен"
+        };
         if (game.PendingTrade is { } waiting)
             action = $"Ждём ответа от {partners.FirstOrDefault(p => p.Id == waiting.TargetPlayerId)?.DisplayName ?? "игрока"}";
         DrawTradeControl("barter-submit", SubmitButton, action, 49, CanSubmitOffer(target), mouse);
