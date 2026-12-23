@@ -7,11 +7,13 @@ var factory = new BoardFactory(NullLogger<BoardFactory>.Instance,
     new CsvBoardGenerator(NullLogger<CsvBoardGenerator>.Instance),
     new ArrayHeightSource(NullLogger<ArrayHeightSource>.Instance, heights), NullLoggerFactory.Instance);
 
-Check(factory.GetEarthBoard(), "Earth");
-foreach (int seed in new[] { 0, 1, -7, 42, 12345, int.MaxValue })
+int classicHexes = factory.GetClassicBoard().Hexes.Count;
+Console.WriteLine($"Classic: {classicHexes} hexes");
+Check(factory.GetEarthBoard(), "Earth", classicHexes);
+foreach (int seed in new[] { 0, 1, -7, 42, 12345, int.MaxValue, -61, -1645346795 })
 {
     var board = factory.GetBySeed(seed);
-    Check(board, $"seed {seed}");
+    Check(board, $"seed {seed}", classicHexes);
     var repeat = factory.GetBySeed(seed);
     Require(board.LandPaths.SetEquals(repeat.LandPaths) && board.SeaPaths.SetEquals(repeat.SeaPaths) &&
         board.Hexes.Values.All(h => repeat.Hexes[h.Coords].NumberToken == h.NumberToken &&
@@ -27,9 +29,10 @@ static void Require(bool condition, string message)
     if (!condition) throw new InvalidOperationException(message);
 }
 
-static void Check(BoardState board, string name)
+static void Check(BoardState board, string name, int classicHexes)
 {
     Console.WriteLine($"{name}: {board.Hexes.Count} hexes, {board.Nodes.Count} nodes");
+    Require(Math.Abs(board.Hexes.Count - classicHexes) <= 7, $"{name}: land count differs from classic");
     Require(board.Hexes.Values.All(h => h.NumberToken is >= 2 and <= 12 and not 7), "production");
     Require(board.Hexes.Values.Select(h => h.Region).Distinct().Count() == 4, "regions");
     var starts = board.Nodes.Values.Where(n => n.IsStartSpace).ToArray();

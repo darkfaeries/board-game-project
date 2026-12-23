@@ -3,16 +3,20 @@ namespace GameServer;
 public class SeedMapGenerator
 {
     private const int CandidateCount = 256;
+    private const int MaxCandidateCount = 1024;
     private const int MaxCrossingSteps = 5;
 
     private sealed record Layout(GeneratedMap Map, IReadOnlyList<IReadOnlyList<AxialCoords>> Continents);
 
-    public GeneratedMap Generate(MapGenerationOptions options, int seed, ILogger logger)
+    public GeneratedMap Generate(MapGenerationOptions options, int seed, ILogger logger, int? targetLandHexes = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(logger);
         if (!float.IsFinite(options.SeaLevel) || options.SeaLevel <= 0 || options.SeaLevel >= 1)
             throw new ArgumentOutOfRangeException(nameof(options), "Seed maps require a sea level strictly between 0 and 1.");
+
+        if (targetLandHexes is <= 0)
+            throw new ArgumentOutOfRangeException(nameof(targetLandHexes));
 
         GeneratedMap? best = null;
         double bestScore = double.PositiveInfinity;
@@ -21,12 +25,14 @@ public class SeedMapGenerator
         long bestMovedCellSteps = 0;
         var generator = new MapGenerator();
 
-        for (int attempt = 0; attempt < CandidateCount; attempt++)
+        int attempt = 0;
+        int maxAttempts = targetLandHexes.HasValue ? MaxCandidateCount : CandidateCount;
+        for (; attempt < maxAttempts && (attempt < CandidateCount || best == null); attempt++)
         {
             int candidateSeed = unchecked(seed + attempt * (int)0x9E3779B9u);
             var map = generator.Generate(options, new NoiseHeightSource(candidateSeed, logger), logger);
             var regions = ContinentPathGenerator.FindLandRegions(map);
-            int minimumSize = Math.Max(3, map.Cells.Count / 50);
+            int minimumSize = Math.Max(targetLandHexes.HasValue ? 5 : 3, map.Cells.Count / 50);
             var continents = regions.Where(region => region.Count >= minimumSize).ToList();
             int landCount = continents.Sum(region => region.Count);
             if (landCount == 0)
@@ -35,12 +41,18 @@ public class SeedMapGenerator
                 continue;
             }
 
+            if (targetLandHexes is int target &&
+                (Math.Abs(landCount - target) > Math.Max(1, target * .15) || continents.Count != 4))
+                continue;
+
             double landFraction = (double)landCount / map.Cells.Count;
             double largestFraction = (double)continents.Max(region => region.Count) / landCount;
             double terrainScore = Math.Abs(continents.Count - 4) * 10
                                 + Math.Abs(landFraction - 0.35) * 8
                                 + Math.Max(0, largestFraction - 0.45) * 24
                                 + Math.Max(0, 0.25 - landFraction) * 80;
+            if (targetLandHexes is int preferred)
+                terrainScore += 24 * Math.Abs(landCount - preferred) / (double)preferred;
             // Moving continents does not change the terrain score, and the remaining terms only add to it.
             if (terrainScore >= bestScore) continue;
 
@@ -73,12 +85,12 @@ public class SeedMapGenerator
 
         if (best is null)
         {
-            logger.LogError("No suitable map found for seed {Seed} after {CandidateCount} candidates.", seed, CandidateCount);
+            logger.LogError("No suitable map found for seed {Seed} after {CandidateCount} candidates.", seed, attempt);
             throw new InvalidOperationException("No map with substantial land and the required crossing lengths was generated.");
         }
 
         logger.LogInformation("Seed {Seed}: selected a map with {ContinentCount} landmasses and score {Score:F3} from {CandidateCount} candidates. Longest crossing: {LongestCrossing} steps; moved hex steps: {MovedCellSteps}.",
-            seed, bestCount, bestScore, CandidateCount, bestLongestCrossing, bestMovedCellSteps);
+            seed, bestCount, bestScore, attempt, bestLongestCrossing, bestMovedCellSteps);
         return new GeneratedMap(best.Cells, best.SeaLevel, MaxCrossingSteps);
     }
 

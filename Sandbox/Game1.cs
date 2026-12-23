@@ -19,8 +19,6 @@ public class Game1 : Game
     private SpriteBatch _spriteBatch;
     private SpriteFont _numberFont;
     private readonly MapType _selectedMapType;
-    private static readonly MapGenerationOptions HeightMapOptions = new(40, 24, 0.5f);
-    private static readonly MapGenerationOptions EarthMapOptions = new(56, 20, 1f / 255f);
     private readonly int _mapSeed;
     private readonly IHeightSource _earthHeights;
 
@@ -51,46 +49,9 @@ public class Game1 : Game
 
     protected override void Initialize()
     {
-        switch (_selectedMapType)
-        {
-            case MapType.Classic:
-            {
-                var csvGenerator = new CsvBoardGenerator(
-                    _loggerFactory.CreateLogger<CsvBoardGenerator>());
-
-                IBoardFactory factory = new BoardFactory(
-                    _loggerFactory.CreateLogger<BoardFactory>(),
-                    csvGenerator, _earthHeights, _loggerFactory);
-
-                _board = factory.GetBoardState(_selectedMapType);
-                break;
-            }
-            case MapType.BySeed:
-            {
-                var map = new SeedMapGenerator().Generate(
-                    HeightMapOptions, _mapSeed, _loggerFactory.CreateLogger<SeedMapGenerator>());
-                _board = new BoardBuilder().Build(map, _mapSeed, _loggerFactory);
-                _logger.LogInformation("Generated {HexCount} hexes with seed {Seed}.", map.Cells.Count, _mapSeed);
-                break;
-            }
-            case MapType.Earth:
-            {
-                // Keep latitudes from 90 degrees north to 60 degrees south.
-                IHeightSource croppedHeights = new CroppedHeightSource(
-                    _loggerFactory.CreateLogger<CroppedHeightSource>(),
-                    _earthHeights,
-                    (0f, 0f),
-                    (1f, 5f / 6f));
-                var map = new MapGenerator().Generate(
-                    EarthMapOptions, croppedHeights, _loggerFactory.CreateLogger<MapGenerator>());
-                _board = new BoardBuilder().Build(map, loggerFactory: _loggerFactory, earth: true);
-                _logger.LogInformation("Generated {CellCount} cells from Earth heights.", map.Cells.Count);
-                break;
-            }
-            default:
-                _logger.LogError("Invalid map type: {MapType}.", _selectedMapType);
-                throw new ArgumentOutOfRangeException(nameof(_selectedMapType), _selectedMapType, "Invalid map type.");
-        }
+        var factory = new BoardFactory(_loggerFactory.CreateLogger<BoardFactory>(),
+            new CsvBoardGenerator(_loggerFactory.CreateLogger<CsvBoardGenerator>()), _earthHeights, _loggerFactory);
+        _board = factory.GetBoardState(_selectedMapType, _mapSeed);
 
         base.Initialize();
     }

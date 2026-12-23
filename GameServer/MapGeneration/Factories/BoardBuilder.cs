@@ -27,6 +27,22 @@ public class BoardBuilder
         var seaPaths = seaGenerator.Generate(map, continents, new Random(seed)).ToHashSet();
 
         seaPaths.ExceptWith(landPaths);
-        return new BoardSetup(new Random(seed)).Create(terrains, continents, landPaths, seaPaths, earth);
+        return new BoardSetup(new Random(seed)).Create(terrains, continents, landPaths, seaPaths,
+            earth ? EarthRegions(map) : null);
+    }
+    private static Func<AxialCoords, Region> EarthRegions(GeneratedMap map)
+    {
+        int width = map.Cells.Max(cell => (2 * cell.Coords.q + cell.Coords.r) / 3) + 1;
+        int height = map.Cells.Max(cell => cell.Coords.r / 2) + 1;
+        return coords =>
+        {
+            double x = ((2 * coords.q + coords.r) / 3 + .5) / width;
+            double y = (coords.r + 1.0) / (2 * height);
+            if (x < 23d / 56) return Region.America;
+            if (x >= 44d / 56 && y >= 22d / 40) return Region.Australia;
+            if (x <= 35d / 56 && y >= 14d / 40 && (x <= 32d / 56 || y >= 18d / 40))
+                return Region.Africa;
+            return Region.Eurasia;
+        };
     }
 }
