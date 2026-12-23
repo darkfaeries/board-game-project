@@ -310,6 +310,20 @@ public class GameClient : IAsyncDisposable
             ?? new List<AchievementUnlockedEvent>();
     }
 
+    public async Task<IReadOnlyList<LeaderboardEntry>> GetLeaderboardAsync(int limit = 50, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(_accessToken))
+            throw new InvalidOperationException("Authenticate before requesting leaderboard.");
+
+        int clampedLimit = Math.Clamp(limit, 1, 200);
+        using var request = RoomRequest($"api/leaderboard/{clampedLimit}");
+        using var response = await Http.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        string json = await response.Content.ReadAsStringAsync(cancellationToken);
+        return JsonSerializer.Deserialize<List<LeaderboardEntry>>(json, JsonOptions)
+            ?? new List<LeaderboardEntry>();
+    }
+
     private HttpRequestMessage RoomRequest(string path)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/{path}");
@@ -771,6 +785,13 @@ public sealed record AchievementUnlockedEvent(
     int CurrentCount,
     bool IsUnlocked,
     DateTime? UnlockedAt);
+public sealed record LeaderboardEntry(
+    string Username,
+    int TotalGames,
+    int Wins,
+    int Losses,
+    int CurrentWinStreak,
+    int FriendsAdded);
 public sealed record SevenRolledEvent(Guid PlayerId, int DiceRoll, List<PendingDecisionEvent> PendingDecisions);
 public sealed record PendingDecisionEvent(Guid PlayerId, string DecisionType, int RequiredCount);
 public sealed record DiscardResourcesSubmittedEvent(Guid PlayerId);

@@ -8,7 +8,7 @@ namespace GameClient;
 
 public partial class Client
 {
-    private enum RoomPage { Home, Games, Join, Create, Lobby, Settings, Registration, AccountLogin, Achievements }
+    private enum RoomPage { Home, Games, Join, Create, Lobby, Settings, Registration, AccountLogin, Achievements, Leaderboard }
     private enum MapChoice { Random, Earth, Standard }
 
     private static readonly Rectangle RoomDesign = new(0, 0, 1672, 941);
@@ -111,6 +111,8 @@ public partial class Client
         }
         if (_roomPage == RoomPage.Achievements && page != RoomPage.Achievements)
             CancelAchievementsRequest();
+        if (_roomPage == RoomPage.Leaderboard && page != RoomPage.Leaderboard)
+            CancelLeaderboardRequest();
         _roomPage = page;
         _appState = AppState.MainMenu;
         _roomMessage = "";
@@ -123,6 +125,7 @@ public partial class Client
         _roomsRequest?.Cancel();
         _roomsRequest = null;
         CancelAchievementsRequest();
+        CancelLeaderboardRequest();
         _roomDesktop.FocusedKeyboardWidget = null;
         _mapScreen.ResetPointerInput();
         _appState = AppState.InGame;

@@ -68,6 +68,7 @@ public partial class Client
             case RoomPage.Registration: BuildAccountForm(root, register: true); break;
             case RoomPage.AccountLogin: BuildAccountForm(root, register: false); break;
             case RoomPage.Achievements: BuildAchievementsPage(root); break;
+            case RoomPage.Leaderboard: BuildLeaderboardPage(root); break;
         }
         if (_roomPage != RoomPage.Home)
             RoomButton(root, new Rectangle(24, 20, 220, 78), "", RoomBack, !_roomBusy, art: "back");
@@ -97,8 +98,9 @@ public partial class Client
             RoomButton(root, new Rectangle(556, 474, 560, 84), "Создать комнату", OpenCreate, !_roomBusy);
             RoomButton(root, new Rectangle(556, 567, 560, 84), "Войти по коду", OpenJoin, !_roomBusy);
         }
-        RoomButton(root, new Rectangle(556, 676, 272, 78), "Достижения", OpenAchievements, !_roomBusy, size: 33);
-        RoomButton(root, new Rectangle(844, 676, 272, 78), "Выйти", Exit, !_roomBusy, size: 33);
+        RoomButton(root, new Rectangle(500, 676, 216, 76), "Достижения", OpenAchievements, !_roomBusy, size: 28);
+        RoomButton(root, new Rectangle(728, 676, 216, 76), "Лидеры", OpenLeaderboard, !_roomBusy, size: 29);
+        RoomButton(root, new Rectangle(956, 676, 216, 76), "Выйти", Exit, !_roomBusy, size: 29);
         RoomNotice(root, new Rectangle(440, 768, 792, 46));
     }
 
