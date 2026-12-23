@@ -1,9 +1,14 @@
+using System.Text.Json.Serialization;
+
 namespace GameServer;
 
 public class GameSession(ILogger<GameSession> logger, GameState gameState) : Session
 {
+    [JsonIgnore]
     public object Gate { get; } = new();
+    [JsonIgnore]
     public SemaphoreSlim StatsFlushLock { get; } = new(1, 1);
+    [JsonIgnore]
     public MatchTracker MatchTracker { get; } = new();
     public bool WinnerRecorded { get; set; }
     public Guid? WinnerPlayerId { get; set; }
@@ -187,7 +192,7 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
         {
             victoryPoints += 2;
         }
-        
+
         return victoryPoints >= GameConstants.VictoryPointsToWin;
     }
 }
