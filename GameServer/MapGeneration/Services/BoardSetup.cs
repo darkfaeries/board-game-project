@@ -5,13 +5,13 @@ internal sealed class BoardSetup(Random random)
     private static readonly int[] Rolls = [2, 3, 4, 5, 6, 8, 9, 10, 11, 12];
 
     public BoardState Create(Dictionary<AxialCoords, TerrainType> terrain,
-        IReadOnlyList<IReadOnlyList<AxialCoords>> continents, HashSet<Path> land, HashSet<Path> sea, bool earth)
+        IReadOnlyList<IReadOnlyList<AxialCoords>> continents, HashSet<Path> land, HashSet<Path> sea, Func<AxialCoords, Region>? earthRegion)
     {
         var hexes = new Dictionary<AxialCoords, Hex>();
         var regions = new[] { Region.Eurasia, Region.Africa, Region.America, Region.Australia };
       
         var groups = continents.ToList();
-        while (!earth && groups.Count is > 0 and < 4)
+        while (earthRegion == null && groups.Count is > 0 and < 4)
         {
             var largest = groups.MaxBy(c => c.Count)!;
             if (largest.Count < 20) break;
@@ -29,7 +29,7 @@ internal sealed class BoardSetup(Random random)
             {
                 if (i % rolls.Length == 0) random.Shuffle(rolls);
                 var c = continent[i];
-                hexes.Add(c, new Hex(c, terrain[c], rolls[i % rolls.Length], earth ? EarthRegion(c) : region));
+                hexes.Add(c, new Hex(c, terrain[c], rolls[i % rolls.Length], earthRegion?.Invoke(c) ?? region));
             }
         }
 
@@ -81,16 +81,6 @@ internal sealed class BoardSetup(Random random)
             NeanderthalPosition = hexes.Values.FirstOrDefault(h => h.Region == Region.Eurasia)?.Coords,
             SabertoothTigerPosition = hexes.Values.FirstOrDefault(h => h.Region == Region.America)?.Coords
         };
-    }
-
-    // Approximate boundaries for the 56 x 20 Earth raster cropped at 60 degrees south.
-    private static Region EarthRegion(AxialCoords c)
-    {
-        int column = (2 * c.q + c.r) / 3;
-        if (column < 23) return Region.America;
-        if (column >= 44 && c.r >= 22) return Region.Australia;
-        if (column <= 35 && c.r >= 14 && (column <= 32 || c.r >= 18)) return Region.Africa;
-        return Region.Eurasia;
     }
 
     private static Dictionary<AxialCoords, int> Distances(AxialCoords[] starts,

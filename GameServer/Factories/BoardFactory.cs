@@ -6,6 +6,7 @@ public class BoardFactory : IBoardFactory
     private readonly CsvBoardGenerator _csvBoardGenerator;
     private readonly IHeightSource _earthHeights;
     private readonly ILoggerFactory _loggerFactory;
+    private readonly Lazy<int> _classicHexCount;
 
     public BoardFactory(ILogger<BoardFactory> logger, CsvBoardGenerator csvBoardGenerator,
         IHeightSource earthHeights, ILoggerFactory loggerFactory)
@@ -14,6 +15,7 @@ public class BoardFactory : IBoardFactory
         _csvBoardGenerator = csvBoardGenerator;
         _earthHeights = earthHeights;
         _loggerFactory = loggerFactory;
+        _classicHexCount = new Lazy<int>(() => GetClassicBoard().Hexes.Count);
     }
 
     public BoardState GetBoardState(MapType mapType, int? seed = null)
@@ -45,7 +47,7 @@ public class BoardFactory : IBoardFactory
             _loggerFactory.CreateLogger<CroppedHeightSource>(),
             _earthHeights, (0f, 0f), (1f, 5f / 6f));
         var map = new MapGenerator().Generate(
-            new MapGenerationOptions(56, 20, 1f / 255f), heights,
+            new MapGenerationOptions(22, 8, 1f / 255f), heights,
             _loggerFactory.CreateLogger<MapGenerator>());
         var board = new BoardBuilder().Build(map, loggerFactory: _loggerFactory, earth: true);
         _logger.LogInformation("Generated Earth board with {LandCount} land hexes.", board.Hexes.Count);
@@ -57,8 +59,8 @@ public class BoardFactory : IBoardFactory
         int mapSeed = seed ?? Random.Shared.Next();
         _logger.LogInformation("Generating board with seed {Seed}.", mapSeed);
         var map = new SeedMapGenerator().Generate(
-            new MapGenerationOptions(40, 24, 0.5f), mapSeed,
-            _loggerFactory.CreateLogger<SeedMapGenerator>());
+            new MapGenerationOptions(16, 10, 0.5f), mapSeed,
+            _loggerFactory.CreateLogger<SeedMapGenerator>(), _classicHexCount.Value);
         var board = new BoardBuilder().Build(map, mapSeed, _loggerFactory);
         _logger.LogInformation("Generated board with seed {Seed} and {LandCount} land hexes.",
             mapSeed, board.Hexes.Count);
