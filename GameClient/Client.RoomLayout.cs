@@ -36,6 +36,7 @@ public partial class Client
             ("background", "painted/backdrop.png"), ("frame", "rooms/frame.png"),
             ("gold", "painted/button-amber.png"), ("slate", "painted/button-slate.png"),
             ("title", "text.png"), ("back", "rooms/back.png"),
+            ("difficulty-track", "rooms/difficulty-track.png"), ("difficulty-stone", "rooms/difficulty-stone.png"),
             ("blue", "painted/portrait-blue.png"), ("green", "painted/portrait-green.png"),
             ("red", "painted/portrait-red.png"), ("yellow", "painted/portrait-yellow.png"),
             ("map-random", "rooms/map-random.png"), ("map-earth", "rooms/map-earth.png"),
@@ -213,7 +214,15 @@ public partial class Client
 
         string hint = _ownsRoom && _networkClient.PlayerCount < GameConstants.MinPlayers
             ? $"Для старта нужно минимум {GameConstants.MinPlayers} игрока." : "";
-        RoomNotice(root, new Rectangle(254, 652, 1167, 52), hint);
+        bool showDifficulty = _ownsRoom && _networkClient.RoomConnection == RoomConnectionState.Connected;
+        if (showDifficulty && _roomMessage.Length == 0)
+        {
+            RoomText(root, "Сложность бота", new Rectangle(613, 648, 386, 32), 25, true, RoomMuted);
+            if (hint.Length > 0)
+                RoomText(root, hint, new Rectangle(238, 650, 294, 77), 24, true, RoomMuted);
+        }
+        else
+            RoomNotice(root, new Rectangle(254, 648, 1167, showDifficulty ? 36 : 52), hint);
         if (_networkClient.RoomConnection != RoomConnectionState.Connected)
         {
             RoomConnectionButton(root, new Rectangle(613, 731, 446, 89));
@@ -222,8 +231,9 @@ public partial class Client
         {
             RoomButton(root, new Rectangle(236, 731, 360, 89), "Настройки", OpenSettings, !_roomBusy);
             bool canAddBot = !_roomBusy && _networkClient.PlayerCount < GameConstants.MaxPlayers;
-            RoomButton(root, new Rectangle(613, 731, 185, 89), "+ Бот", () => _ = AddRoomBotAsync(), canAddBot);
-            RoomButton(root, new Rectangle(814, 731, 185, 89), "+ ИИ-бот", () => _ = AddRoomBotAsync(true), canAddBot);
+            RoomDifficultySlider(root, canAddBot);
+            RoomButton(root, new Rectangle(613, 738, 386, 82), "Добавить бота",
+                () => _ = AddRoomBotAsync(_useModelBot), canAddBot, size: 35);
             RoomButton(root, new Rectangle(1016, 729, 414, 92), "Начать игру", () => _ = StartRoomGameAsync(),
                 !_roomBusy && _networkClient.PlayerCount >= GameConstants.MinPlayers, true);
         }
@@ -231,6 +241,33 @@ public partial class Client
         {
             RoomText(root, "Ожидаем, когда хозяин начнёт игру", new Rectangle(254, 734, 1167, 76), 39, true, RoomMuted);
         }
+    }
+
+    private void RoomDifficultySlider(Panel root, bool enabled)
+    {
+        RoomText(root, "Обычная", new Rectangle(540, 682, 134, 46), 25, true, RoomMuted);
+        RoomText(root, "Высокая", new Rectangle(959, 682, 136, 46), 25, false, RoomMuted);
+
+        var slider = new HorizontalSlider(styleName: null)
+        {
+            Background = RoomTexture("difficulty-track"),
+            Maximum = 1,
+            Value = _useModelBot ? 1 : 0,
+            Enabled = enabled,
+            Opacity = enabled ? 1f : .52f
+        };
+        var stone = slider.ImageButton;
+        stone.Content = null;
+        stone.Width = 64;
+        stone.Height = 52;
+        stone.Background = stone.OverBackground = stone.PressedBackground =
+            stone.DisabledBackground = RoomTexture("difficulty-stone");
+        slider.ValueChangedByUser += (_, e) =>
+        {
+            _useModelBot = e.NewValue >= .5f;
+            slider.Value = _useModelBot ? 1 : 0;
+        };
+        RoomPlace(root, slider, new Rectangle(672, 679, 268, 52));
     }
 
     private void RoomConnectionButton(Panel root, Rectangle bounds)

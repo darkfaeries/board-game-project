@@ -27,6 +27,7 @@ public partial class Client
     // The current server only offers open rooms with the standard map.
     private bool _roomBusy;
     private bool _ownsRoom;
+    private bool _useModelBot;
     private bool _privateDraft;
     private MapChoice _mapDraft;
     private string _roomMessage = "";
@@ -246,6 +247,7 @@ public partial class Client
         {
             _isConnected = true;
             _ownsRoom = create;
+            _useModelBot = true;
             _localRoomName = localName;
             _snapshotDirty = true;
             OpenRoomPage(RoomPage.Lobby);

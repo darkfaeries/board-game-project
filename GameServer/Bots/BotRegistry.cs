@@ -5,6 +5,7 @@ namespace GameServer;
 public sealed class BotRegistry
 {
     private static readonly string[] BotNames = { "Кремень", "Бивень", "Шаман", "Малахит" };
+    private static readonly string[] ModelBotNames = { "Стратег", "Оракул", "Тактик", "Провидец" };
     private sealed record RoomBots(GameSession Session, ConcurrentDictionary<Guid, RandomBotAgent> Agents);
     private readonly ConcurrentDictionary<string, RoomBots> _sessions = new();
     private readonly IBotMemoryStore _memory;
@@ -34,10 +35,10 @@ public sealed class BotRegistry
             if (state.Players.Count >= GameConstants.MaxPlayers)
                 throw new InvalidOperationException("The room is full.");
 
-            var name = BotNames.FirstOrDefault(candidate =>
+            var names = useModel ? ModelBotNames : BotNames;
+            var name = names.FirstOrDefault(candidate =>
                 !state.Players.Any(player =>
-                    player.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase) ||
-                    player.Name.Equals($"{candidate} (ИИ)", StringComparison.OrdinalIgnoreCase)))
+                    player.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase)))
                 ?? throw new InvalidOperationException("No available bot names.");
 
             // Reserve ownership before joining a player; GetOrAdd's factory must have no side effects.
@@ -50,7 +51,7 @@ public sealed class BotRegistry
             session.PlayerLeft += RemovePlayer;
 
             var color = session.GivePlayerColor() ?? throw new InvalidOperationException("No available colors.");
-            var player = new Player(Guid.NewGuid(), useModel ? $"{name} (ИИ)" : name, color);
+            var player = new Player(Guid.NewGuid(), name, color);
             if (!session.JoinSession(player))
             {
                 session.ReturnPlayerColor(color);
