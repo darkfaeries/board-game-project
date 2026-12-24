@@ -14,6 +14,7 @@ public sealed class GameSnapshot
 {
     public string? RoomName { get; set; }
     public ExplorationSnapshot? Exploration { get; set; }
+    public SetupSnapshot? Setup { get; set; }
     public List<PlayerSnapshot> Players { get; } = new();
     public string? GameCode { get; set; }
     public Guid? YouPlayerId { get; set; }
@@ -38,6 +39,9 @@ public sealed class GameSnapshot
 
     public bool IsMyTurn => YouPlayerId is not null && YouPlayerId == CurrentPlayerId;
 }
+
+public sealed record SetupSnapshot(TurnPhase Phase, Guid? CurrentPlayerId,
+    Dictionary<Guid, int> Rolls, Guid[] PlayersToRoll, Guid[] Order);
 
 public sealed record PendingTradeSnapshot(
     Guid TradeId,

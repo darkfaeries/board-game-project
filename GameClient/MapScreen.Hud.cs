@@ -271,7 +271,10 @@ public partial class MapScreen
         DrawPaintedButton(CampButton, "Лагерь", CanBuild, _boardActionMode == BoardActionMode.ConvertToCamp || CampButton.Contains(mouse), "camp", fontSize: 32);
         DrawPaintedButton(TradeButton, "Обмен", CanTrade, _tradeOpen || TradeButton.Contains(mouse), "trade", fontSize: 32);
         bool rollPhase = game.Status == GameStatus.Playing && game.Phase == TurnPhase.Roll && !game.RollUsed;
-        DrawPaintedButton(EndTurnButton, rollPhase ? "Бросить кубики" : EndTurnLabel,
+        string turnLabel = game.Status == GameStatus.Setup
+            ? game.Phase == TurnPhase.SetupRoll ? "Бросить кубики" : "Расстановка"
+            : rollPhase ? "Бросить кубики" : EndTurnLabel;
+        DrawPaintedButton(EndTurnButton, turnLabel,
             AvailableTurnAction is not null, EndTurnButton.Contains(mouse), amber: true, fontSize: 30);
 
         if (_exploreOpen && CanBuild)

@@ -34,6 +34,7 @@ public class GameClient : IAsyncDisposable
     public event Action<int>? PlayerCountChanged;
     public event Action<List<PlayerDto>>? PlayerListChanged;
     public event Action<GameStartedEvent>? GameStarted;
+    public event Action? SetupDiceRolled;
     public event Action<TurnChangedEvent>? TurnChanged;
     public event Action<SevenRolledEvent>? SevenRolled;
     public event Action<DiscardResourcesSubmittedEvent>? DiscardResourcesSubmitted;
@@ -349,6 +350,8 @@ public class GameClient : IAsyncDisposable
                 snapshot.RoomName = roomName.GetString();
             await Task.WhenAll(snapshot.Players.Where(player => player.VictoryPoints == null)
                 .Select(player => ReadVictoryPointsAsync(code, player)));
+            if (root.TryGetProperty("setup", out var setup) && setup.ValueKind == JsonValueKind.Object)
+                snapshot.Setup = setup.Deserialize<SetupSnapshot>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
             snapshot.Exploration = root.GetProperty("exploration").Deserialize<ExplorationSnapshot>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
             return snapshot;
         }
@@ -471,6 +474,9 @@ public class GameClient : IAsyncDisposable
 
     public Task<(bool Ok, string? Error)> EndTurnAsync() =>
         InvokeGameMethodAsync("EndTurn", false);
+
+    public Task<(bool Ok, string? Error)> RollSetupDiceAsync() =>
+        InvokeGameMethodAsync("RollSetupDice", false);
 
     public Task<(bool Ok, string? Error)> SubmitInitialPlacementAsync(AxialCoords nodeCoords) =>
         InvokeGameMethodAsync("SubmitInitialPlacement", false, nodeCoords);
@@ -629,6 +635,7 @@ public class GameClient : IAsyncDisposable
             }
             PlayerCountChanged?.Invoke(PlayerCount);
         });
+        _hub.On<JsonElement>("SetupDiceRolled", _ => SetupDiceRolled?.Invoke());
         _hub.On<GameStartedEvent>("GameStarted", value => GameStarted?.Invoke(value));
         _hub.On<TurnChangedEvent>("TurnChanged", value => TurnChanged?.Invoke(value));
         _hub.On<SevenRolledEvent>("SevenRolled", value => SevenRolled?.Invoke(value));

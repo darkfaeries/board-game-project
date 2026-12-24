@@ -126,6 +126,17 @@ public sealed class RandomBotAgent(Guid playerId, Random? random = null)
                 return events;
             }
 
+            if (state.Status == GameStatus.Setup && state.Phase == TurnPhase.SetupRoll)
+            {
+                if (state.PlayersToRollSetupDice.Contains(PlayerId))
+                {
+                    var result = game.RollSetupDice(session, PlayerId);
+                    LogAction("RollSetupDice", new { result.DiceRoll });
+                    Emit("SetupDiceRolled", result);
+                }
+                return events;
+            }
+
             if (state.CurrentPlayerId != PlayerId)
                 return events;
 

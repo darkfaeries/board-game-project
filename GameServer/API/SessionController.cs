@@ -102,7 +102,20 @@ public class SessionController(IGameStore store) : ControllerBase
             }).ToArray();
 
             if (includeExploration)
-                return Ok(new { players, exploration = ExplorationSnapshot.FromState(state), roomName = session.Name });
+                return Ok(new
+                {
+                    players,
+                    exploration = ExplorationSnapshot.FromState(state),
+                    roomName = session.Name,
+                    setup = state.Status == GameStatus.Setup ? new
+                    {
+                        state.Phase,
+                        state.CurrentPlayerId,
+                        Rolls = new Dictionary<Guid, int>(state.LatestSetupRolls),
+                        PlayersToRoll = state.PlayersToRollSetupDice.ToArray(),
+                        Order = state.SetupPlayerOrder
+                    } : null
+                });
 
             return Ok(players);
         }

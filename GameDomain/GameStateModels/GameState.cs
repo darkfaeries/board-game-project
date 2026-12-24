@@ -23,6 +23,14 @@ public class GameState
     public List<PendingDecision> PendingDecisions { get; set; } = new();
     public Guid[] SetupPlayerOrder { get; set; } = Array.Empty<Guid>();
     public int CompletedSetupPlacementsCount { get; set; }
+    public Dictionary<Guid, int> SetupRolls { get; set; } = new();
+    public Dictionary<Guid, int> LatestSetupRolls { get; } = new();
+
+    public IEnumerable<Guid> PlayersToRollSetupDice => Phase == TurnPhase.SetupRoll
+        ? SetupRollGroups.Where(group => group.Count > 1).SelectMany(group => group)
+            .Where(id => !SetupRolls.ContainsKey(id))
+        : Enumerable.Empty<Guid>();
+    public List<List<Guid>> SetupRollGroups { get; set; } = new();
     public ExplorerMoveState? PendingExplorerMove { get; set; }
 
     public GameState(BoardState board)

@@ -89,6 +89,18 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
         return diceRoll;
     }
 
+    public int RollSetupDice()
+    {
+        if (gameState.Status != GameStatus.Setup || gameState.Phase != TurnPhase.SetupRoll)
+        {
+            throw new InvalidOperationException("Setup dice can only be rolled during setup.");
+        }
+
+        var diceRoll = Random.Shared.Next(1, 7) + Random.Shared.Next(1, 7);
+        logger.LogInformation($"Setup dice roll: {diceRoll}");
+        return diceRoll;
+    }
+
     public PlayerColor? GivePlayerColor()
     {
         var availableColor = gameState.AvailableColors.FirstOrDefault(c => c.Value > 0);
@@ -141,14 +153,17 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
             return false;
         }
 
-        gameState.SetupPlayerOrder = gameState.Players
-            .Select(player => player.Id)
-            .ToArray();
-
+        gameState.SetupPlayerOrder = Array.Empty<Guid>();
+        gameState.SetupRolls.Clear();
+        gameState.LatestSetupRolls.Clear();
+        gameState.SetupRollGroups = new List<List<Guid>>
+        {
+            gameState.Players.Select(player => player.Id).ToList()
+        };
         gameState.CompletedSetupPlacementsCount = 0;
-        gameState.CurrentPlayerId = gameState.SetupPlayerOrder[0];
+        gameState.CurrentPlayerId = null;
         gameState.Status = GameStatus.Setup;
-        gameState.Phase = TurnPhase.Actions;
+        gameState.Phase = TurnPhase.SetupRoll;
         return true;
     }
 

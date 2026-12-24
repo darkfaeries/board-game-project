@@ -11,6 +11,43 @@ var factory = new BoardFactory(NullLogger<BoardFactory>.Instance,
 CheckLayout(factory.GetClassicBoard());
 CheckExploration(factory.GetBySeed(42));
 CheckGifts(factory.GetClassicBoard());
+CheckSetupOrder(factory.GetClassicBoard());
+
+static void CheckSetupOrder(BoardState board)
+{
+    var state = new GameState(board);
+    var session = new GameSession(NullLogger<GameSession>.Instance, state);
+    var game = new GameService(NullLogger<GameService>.Instance,
+        new PlayerService(NullLogger<PlayerService>.Instance),
+        new BoardService("", NullLogger<BoardService>.Instance));
+    foreach (var color in Enum.GetValues<PlayerColor>().Take(GameConstants.MinPlayers))
+        state.Players.Add(new Player(Guid.NewGuid(), color.ToString(), color));
+
+    Require(session.InitializeSetup(), "initialize dice setup");
+    var node = board.Nodes.Values.First(node => node.IsStartSpace);
+    Require(!game.SubmitInitialPlacement(session, state.Players[0].Id, node.Coords),
+        "reject placement before rolling");
+
+    // Seed two identical results to exercise rerolls independently of the remaining throw.
+    var tied = state.Players.Take(2).Select(player => player.Id).ToArray();
+    foreach (var id in tied)
+        state.SetupRolls[id] = 12;
+    var result = game.RollSetupDice(session, state.Players[2].Id);
+    Require(!result.OrderFinalized && tied.All(result.PlayersToRollNext.Contains),
+        "equal rolls require a reroll");
+
+    for (int round = 0; round < 32 && !result.OrderFinalized; round++)
+        foreach (var id in result.PlayersToRollNext)
+            result = game.RollSetupDice(session, id);
+
+    Require(result.OrderFinalized && state.Phase == TurnPhase.SetupPlacement &&
+        state.CurrentPlayerId == result.SetupPlayerOrder[0] &&
+        result.SetupPlayerOrder.ToHashSet().SetEquals(state.Players.Select(player => player.Id)),
+        "finalize placement order with each player once");
+    Require(game.SubmitInitialPlacement(session, result.SetupPlayerOrder[0], node.Coords),
+        "first player can place a camp");
+}
+
 
 static void CheckGifts(BoardState board)
 {
