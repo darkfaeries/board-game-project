@@ -6,6 +6,7 @@ using System.Linq;
 
 public class GameState
 {
+    public string? Name { get; set; }
     public GameStatus Status { get; set; }
     public TurnPhase Phase { get; set; }
     public Guid? CurrentPlayerId { get; set; }

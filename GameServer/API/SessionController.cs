@@ -20,6 +20,18 @@ public class SessionController(IGameStore store) : ControllerBase
         return Ok(session);
     }
 
+    [HttpPost("{code}/name")]
+    public IActionResult SetSessionName(string code, [FromBody] string name)
+    {
+        var session = store.GetSession(code);
+        if (session == null)
+        {
+            return NotFound();
+        }
+        session.Name = name;
+        return Ok();
+    }
+
     [HttpGet("{code}/board")]
     public IActionResult GetBoard(string code)
     {
@@ -74,6 +86,22 @@ public class SessionController(IGameStore store) : ControllerBase
             return NotFound();
         }
         return Ok(player);
+    }
+    [HttpGet("{code}/players/{playerId}/victory-points")]
+    public IActionResult GetVictoryPoints(string code, Guid playerId)
+    {
+        var session = store.GetSession(code);
+        if (session == null)
+        {
+            return NotFound();
+        }
+        var player = session.GetGameState().Players.FirstOrDefault(p => p.Id == playerId);
+        if (player == null)
+        {
+            return NotFound();
+        }
+        var victoryPoints = session.CalculateVictoryPoints(playerId);
+        return Ok(victoryPoints);
     }
 
     [HttpGet]

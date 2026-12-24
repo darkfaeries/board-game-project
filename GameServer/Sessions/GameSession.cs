@@ -8,6 +8,11 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
     public bool WinnerRecorded { get; set; }
     public Guid? WinnerPlayerId { get; set; }
     public string Code { get; } = Guid.NewGuid().ToString("N")[..6].ToUpper();
+    public string Name
+    {
+        get => gameState.Name ?? Code;
+        set => gameState.Name = value;
+    }
 
     public bool JoinSession(Player new_player)
     {
@@ -107,14 +112,14 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
     {
         if (gameState.AvailableColors.ContainsKey(color))
             gameState.AvailableColors[color] += 1;
-        
+
         else
         {
             logger.LogWarning($"Attempted to return an invalid color {color} to the available colors");
             return false;
         }
         return true;
-    } 
+    }
 
     public bool InitializeSetup()
     {
@@ -136,7 +141,7 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
 
         var board = gameState.Board;
 
-        if (board.CampPositions.Count != 0 ||  board.ExplorerPositions.Count != 0 ||
+        if (board.CampPositions.Count != 0 || board.ExplorerPositions.Count != 0 ||
             board.Nodes.Values.Count(node => node.IsStartSpace) < gameState.Players.Count * GameConstants.InitialCampsCount)
         {
             logger.LogWarning($"Cannot start game in session {Code}: board is not ready for setup");
@@ -156,12 +161,12 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
 
     public Player[] GetPlayers() => gameState.Players.ToArray();
     public GameState GetGameState() => gameState;
-    
-    public bool CalculateVictoryPoints(Guid playerId)
+
+    public int CalculateVictoryPoints(Guid playerId)
     {
         int victoryPoints = 0;
         var player = gameState.GetPlayer(playerId);
-        if (player == null) return false;
+        if (player == null) return 0;
         victoryPoints += player.TribesCollected.Count;
         foreach (ProgressType progressType in Enum.GetValues<ProgressType>())
         {
@@ -187,7 +192,7 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
         {
             victoryPoints += 2;
         }
-        
-        return victoryPoints >= GameConstants.VictoryPointsToWin;
+
+        return victoryPoints;
     }
 }
