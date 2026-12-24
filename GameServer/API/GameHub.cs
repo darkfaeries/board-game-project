@@ -19,13 +19,15 @@ partial class GameHub : Hub
 	private readonly IFriendService _friendService;
     private readonly IFriendNotifier _friendNotifier;
     private readonly IRepository<User> _userRepository;
+	private readonly AchievementService _achievementService;
 
     public GameHub(
         ILogger<GameHub> logger, IGameStore store, 
         ITurnService turnService, IPlayerService playerService,
         IGameService gameService, ConnectionManager connectionManager,
 		    IFriendService friendService, IFriendNotifier friendNotifier,
-        IRepository<User> userRepository
+        IRepository<User> userRepository,
+        AchievementService achievementService
         )
     {
         _logger = logger;
@@ -37,6 +39,7 @@ partial class GameHub : Hub
 		_friendService = friendService;
         _friendNotifier = friendNotifier;
         _userRepository = userRepository;
+        _achievementService = achievementService;
     }
 
     public override async Task OnConnectedAsync()
@@ -295,6 +298,7 @@ partial class GameHub : Hub
             PlayerId = playerId,
             DiceRoll = diceRoll,
         });
+        await CheckAndSendAchievementsAsync(session, session.GetPlayers());
     }
 
     public async Task DiscardResourcesDecision(
@@ -333,6 +337,7 @@ partial class GameHub : Hub
         {
             PlayerId = player.Id
         });
+        await CheckAndSendAchievementsAsync(session, player);
     }
 
     public async Task SubmitTradeDecision(
@@ -380,6 +385,12 @@ partial class GameHub : Hub
             TradeId = tradeId,
             IsAccepted = isAccepted
         });
+        if (isAccepted)
+        {
+            var sourcePlayer = session.GetGameState().GetPlayer(playerId);
+            if (sourcePlayer is not null)
+                await CheckAndSendAchievementsAsync(session, sourcePlayer, player);
+        }
     }
 
     public async Task TradeWithPlayer(
@@ -495,6 +506,7 @@ partial class GameHub : Hub
             Given = resourcesToGive,
             Received = reward
         });
+        await CheckAndSendAchievementsAsync(session, player);
     }
 
     public async Task ConvertExplorerToCamp(string code, AxialCoords nodeCoords)
@@ -532,6 +544,7 @@ partial class GameHub : Hub
         }
 
         await Clients.Group(code).SendAsync("ExplorerConvertedToCamp", new { player.Id, nodeCoords });
+        await CheckAndSendAchievementsAsync(session, player);
     }
 
     public async Task CreateExplorer(string code, AxialCoords nodeCoords)
@@ -569,6 +582,7 @@ partial class GameHub : Hub
         }
 
         await Clients.Group(code).SendAsync("ExplorerCreated", new { player.Id, nodeCoords });
+        await CheckAndSendAchievementsAsync(session, player);
     }
 
     public async Task MoveExplorer(string code, List<AxialCoords> route)
@@ -606,6 +620,7 @@ partial class GameHub : Hub
                 decision = session.GetGameState().PendingDecisions.FirstOrDefault(d => d.PlayerId == player.Id);
             }
             await SendExplorerMoveEvents(code, player.Id, result, decision);
+            await CheckAndSendAchievementsAsync(session, player);
         }
         catch (GameRuleException ex)
         {
@@ -668,6 +683,7 @@ partial class GameHub : Hub
         }
 
         await SendExplorerMoveEvents(code, playerId, moveResult, decision);
+        await CheckAndSendAchievementsAsync(session, session.GetPlayers());
     }
 
     private async Task SendExplorerMoveEvents(
@@ -710,6 +726,7 @@ partial class GameHub : Hub
         if (!result.IsSuccess) throw new HubException(result.ErrorMessage);
 
         await Clients.Group(code).SendAsync("ProgressAdvanced", new { player.Id, progressType });
+        await CheckAndSendAchievementsAsync(session, player);
     }
 
     public async Task CheckWinner(string code)
@@ -729,9 +746,25 @@ partial class GameHub : Hub
             _logger.LogWarning($"Player with user ID {userId} not found in session {code}.");
             throw new HubException("Player not found.");
         }
+
+        if (session.WinnerRecorded && session.WinnerPlayerId is Guid recordedWinnerId)
+        {
+            var unlockedAfterRetry = await _achievementService.FlushMatchStatsAsync(
+                session,
+                recordedWinnerId);
+            await SendAchievementNotificationsAsync(code, unlockedAfterRetry);
+            await Clients.Group(code).SendAsync("WinnerChecked", new { Id = recordedWinnerId });
+            return;
+        }
+
         EnsureCurrentPlayer(session, player);
 
         var isWinner = _playerService.CheckWinCondition(session, player.Id);
+
+        var newlyUnlocked = await _achievementService.FlushMatchStatsAsync(
+            session,
+            isWinner ? player.Id : null);
+        await SendAchievementNotificationsAsync(code, newlyUnlocked);
 
         if (isWinner)
         {
@@ -830,6 +863,9 @@ partial class GameHub : Hub
 
     private void EnsureCurrentPlayer(GameSession session, Player player)
     {
+        if (session.WinnerRecorded)
+            throw new HubException("The game has already ended.");
+
         if (session.GetGameState().CurrentPlayerId != player.Id)
         {
             _logger.LogWarning(
@@ -869,6 +905,24 @@ partial class GameHub : Hub
             Status = state.Status,
             Phase = state.Phase
         });
+        await CheckAndSendAchievementsAsync(session, player);
+    }
+
+    private async Task CheckAndSendAchievementsAsync(GameSession session, params Player[] players)
+    {
+        var unlocked = new List<AchievementDto>();
+        foreach (var player in players.DistinctBy(player => player.Id))
+            unlocked.AddRange(await _achievementService.CheckDuringMatchAsync(session, player));
+
+        await SendAchievementNotificationsAsync(session.Code, unlocked);
+    }
+
+    private async Task SendAchievementNotificationsAsync(
+        string code,
+        IEnumerable<AchievementDto> achievements)
+    {
+        foreach (var achievement in achievements)
+            await Clients.Group(code).SendAsync("AchievementUnlocked", achievement);
     }
 
     private Guid GetUserIdFromContext()

@@ -4,13 +4,16 @@ namespace GameServer;
 
 public static class DatabaseConfigurator
 {
-    public static void Configure(DbContextOptionsBuilder options, IConfiguration configuration)
+    public static void Configure(
+        DbContextOptionsBuilder options,
+        IConfiguration configuration,
+        string inMemoryDatabaseName)
     {
         var dbProvider = configuration["DatabaseProvider"] ?? "PostgreSQL";
 
         if (dbProvider.Equals("InMemory", StringComparison.OrdinalIgnoreCase))
         {
-            options.UseInMemoryDatabase("GameDevMemoryDb");
+            options.UseInMemoryDatabase(inMemoryDatabaseName);
         }
         else
         {
@@ -24,6 +27,9 @@ public static class DatabaseConfigurator
 
         if (dbProvider.Equals("InMemory", StringComparison.OrdinalIgnoreCase))
         {
+            using var memoryScope = app.Services.CreateScope();
+            var memoryContext = memoryScope.ServiceProvider.GetRequiredService<TContext>();
+            memoryContext.Database.EnsureCreated();
             return;
         }
 
