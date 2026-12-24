@@ -38,7 +38,7 @@ public partial class MapScreen
 
     private bool CanShowResourceHighlight => _snapshot?.You is not null &&
         _snapshot.Status != GameStatus.Finished && !IsGameOver &&
-        !HasPendingDiscards && !HasIncomingTradeForMe && !_tradeOpen;
+        !HasPendingDiscards && !HasIncomingTradeForMe && !_tradeOpen && !HasExplorationOptions;
 
     private void LoadResourceHighlight()
     {

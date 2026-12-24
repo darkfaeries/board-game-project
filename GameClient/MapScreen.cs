@@ -32,6 +32,8 @@ public partial class MapScreen
 
     private Mesh? _boardMesh;
     private Mesh _nodeMesh = null!;
+    private TexturedMesh? _desertMesh;
+    private Texture2D _desertTexture = null!;
     private TexturedMesh _regularPathMesh = null!;
     private TexturedMesh _explorationPathMesh = null!;
     private Texture2D _routeTexture = null!;
@@ -183,6 +185,9 @@ public partial class MapScreen
         LoadPieceTextures();
 
         LoadTerrainTextures();
+        _desertTexture = MapTextureProcessor.Load(_graphicsDevice,
+            System.IO.Path.Combine(TileDirectory, "desertified.png"),
+            new MapRenderSettings { EnableEnhancements = false, EnableMipmaps = true }, false);
         _routeTexture = MapTextureProcessor.Load(_graphicsDevice, System.IO.Path.Combine(TileDirectory, "Route.png"), _renderSettings, true);
         CreateMapSamplers();
         _routeVisibleBounds = FindVisibleBounds(_routeTexture);
@@ -196,6 +201,7 @@ public partial class MapScreen
         _explorationPathMesh?.Dispose();
         UnloadResourceHighlight();
         _boardMesh = BuildBoardMesh();
+        RebuildDesertMesh();
         RebuildNodeMesh();
         LoadResourceHighlight();
 
@@ -220,6 +226,8 @@ public partial class MapScreen
         _explorationPathMesh?.Dispose();
         _routeTexture?.Dispose();
         _numberTokenTexture?.Dispose();
+        _desertMesh?.Dispose();
+        _desertTexture?.Dispose();
         _numberTokenLabels.Clear();
         _pixel?.Dispose();
         _circle?.Dispose();
@@ -306,6 +314,21 @@ public partial class MapScreen
             pair => pair.Value.Build(_graphicsDevice));
         // With textured terrain and sprite tokens, this builder contains only bounds.
         return hasUntexturedHexes ? mb.Build(_graphicsDevice) : null;
+    }
+
+    private void RebuildDesertMesh()
+    {
+        _desertMesh?.Dispose();
+        _desertMesh = null;
+        var deserts = _board.Hexes.Values.Where(hex => hex.IsDesertified).ToArray();
+        if (deserts.Length == 0) return;
+
+        var builder = new TexturedMeshBuilder();
+        foreach (var hex in deserts)
+            builder.AddHexagon(HexLayout.ToWorld(hex.Coords), HexLayout.HexCorners(hex.Coords), 1f,
+                _desertTexture.Width, _desertTexture.Height, new Vector2(.5f));
+
+        _desertMesh = builder.Build(_graphicsDevice);
     }
 
     private void LoadTerrainTextures()
@@ -971,6 +994,15 @@ public partial class MapScreen
         DrawResourceTerrainHighlight(world);
         DrawProductionTiles(world);
 
+        if (_desertMesh is not null)
+        {
+            _graphicsDevice.BlendState = BlendState.AlphaBlend;
+            _graphicsDevice.SamplerStates[0] = _terrainSampler;
+            _textureEffect.DiffuseColor = new Vector3(1f - ResourceTerrainDimming * _resourceHighlightAlpha);
+            _desertMesh.Draw(_graphicsDevice, _textureEffect, _desertTexture);
+            _textureEffect.DiffuseColor = Vector3.One;
+        }
+
         _graphicsDevice.BlendState = BlendState.AlphaBlend;
         _graphicsDevice.SamplerStates[0] = _routeSampler;
         _regularPathMesh.Draw(_graphicsDevice, _textureEffect, _routeTexture);
@@ -1000,12 +1032,7 @@ public partial class MapScreen
 
     private void DrawNumberToken(Hex hex)
     {
-        if (hex.IsDesertified)
-        {
-            DrawDisc(HexLayout.ToWorld(hex.Coords), NumberTokenDiameter, Color.SandyBrown);
-            return;
-        }
-        if (hex.NumberToken <= 0) return;
+        if (hex.IsDesertified || hex.NumberToken <= 0) return;
 
         Vector2 center = HexLayout.ToWorld(hex.Coords);
         if (_snapshot?.Exploration is { } state &&
@@ -1047,8 +1074,15 @@ public partial class MapScreen
 
         if (snapshot.Exploration is { } exploration)
         {
+            bool desertChanged = false;
             foreach (var hex in _board.Hexes.Values)
-                hex.IsDesertified = exploration.Deserts.Contains(hex.Coords);
+            {
+                bool isDesertified = exploration.Deserts.Contains(hex.Coords);
+                if (hex.IsDesertified == isDesertified) continue;
+                hex.IsDesertified = isDesertified;
+                desertChanged = true;
+            }
+            if (desertChanged) RebuildDesertMesh();
         }
         ApplyResourceProductionSnapshot(snapshot);
         if (_snapshot?.GameCode != snapshot.GameCode)

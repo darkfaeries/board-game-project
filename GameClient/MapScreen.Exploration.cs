@@ -157,6 +157,9 @@ public partial class MapScreen
             ExplorationRequested?.Invoke(choice, target.Coords);
     }
 
+    private bool HasExplorationOptions => MyChoice?.Kind is
+        nameof(ChooseEnemyDecision) or nameof(ChooseStealTargetDecision);
+
     private void DrawExplorationChoice(ExplorationChoice choice)
     {
         var title = choice.Kind switch
@@ -168,9 +171,27 @@ public partial class MapScreen
                 ? "Куда переместить неандертальца? Выберите подсвеченный гекс"
                 : "Куда переместить тигра? Выберите подсвеченный гекс"
         };
-        _spriteBatch.Draw(_pixel, new Rectangle(100, 918, 1280, 155), PieceOutline);
-        CenteredLabel(title, new Rectangle(120, 923, 1240, 50), 27);
-        foreach (var option in Options(choice))
-            DrawButton(option.Bounds, option.Label, !Busy, option.Bounds.Contains(HudMouse));
+        if (HasExplorationOptions)
+        {
+            DrawPanelFrame(new Rectangle(100, 918, 1280, 155));
+            CenteredLabel(title, new Rectangle(140, 931, 1200, 41), 27);
+            foreach (var option in Options(choice))
+                DrawPaintedButton(option.Bounds, option.Label, !Busy, option.Bounds.Contains(HudMouse), fontSize: 26);
+            return;
+        }
+
+        var notice = new Rectangle(788, 952, 660, 110);
+        const int inset = 77;
+        const int fontSize = 24;
+        const int lineHeight = 29;
+        int textWidth = notice.Width - inset * 2;
+        var lines = WrapText(title, textWidth, _numberFontSystem.GetFont(fontSize * 1.18f));
+        Art("dock", notice);
+        int y = notice.Center.Y - lines.Count * lineHeight / 2;
+        foreach (var line in lines)
+        {
+            CenteredLabel(line, new Rectangle(notice.X + inset, y, textWidth, lineHeight), fontSize);
+            y += lineHeight;
+        }
     }
 }

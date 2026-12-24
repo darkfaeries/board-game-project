@@ -122,7 +122,7 @@ public partial class MapScreen
     private void Art(string key, Rectangle bounds, Color? tint = null) =>
         _spriteBatch.Draw(_art[key], bounds, tint ?? Color.White);
 
-    private void DrawSidebarFrame()
+    private void DrawPanelFrame(Rectangle bounds)
     {
         var texture = _art["action-dialog-frame"];
         const int sourceBorder = 92;
@@ -135,11 +135,11 @@ public partial class MapScreen
             var source = new Rectangle(sourceX, sourceY,
                 col == 1 ? texture.Width - 2 * sourceBorder : sourceBorder,
                 row == 1 ? texture.Height - 2 * sourceBorder : sourceBorder);
-            int x = col == 2 ? Sidebar.Right - border : Sidebar.X + col * border;
-            int y = row == 2 ? Sidebar.Bottom - border : Sidebar.Y + row * border;
+            int x = col == 2 ? bounds.Right - border : bounds.X + col * border;
+            int y = row == 2 ? bounds.Bottom - border : bounds.Y + row * border;
             var destination = new Rectangle(x, y,
-                col == 1 ? Sidebar.Width - 2 * border : border,
-                row == 1 ? Sidebar.Height - 2 * border : border);
+                col == 1 ? bounds.Width - 2 * border : border,
+                row == 1 ? bounds.Height - 2 * border : border);
             _spriteBatch.Draw(texture, destination, source, Color.White);
         }
     }
@@ -263,7 +263,7 @@ public partial class MapScreen
             }
         }
         DrawPaintedButton(MenuButton, "Меню", true, MenuButton.Contains(mouse));
-        DrawSidebarFrame();
+        DrawPanelFrame(Sidebar);
         CenteredLabel("Ваше племя", new Rectangle(1510, 151, 346, 48), 38);
         if (game.You is { } me) DrawTribe(me, mouse);
         DrawPaintedButton(ExploreButton, HasMoveRoute ? $"Переместить ({_selectedRoute.Count - 1})" : "Исследовать",
@@ -344,6 +344,8 @@ public partial class MapScreen
             var upgradeButton = new Rectangle(row.Right - 39, row.Y + 3, 37, 37);
             DrawTradeControl("barter-plus", upgradeButton, "", 0, canUpgrade, mouse);
         }
+        if (HasExplorationOptions) return;
+
         Art("dock", ResourcePanelBounds);
         for (int i = 0; i < Resources.Length; i++)
         {
