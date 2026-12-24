@@ -345,14 +345,24 @@ public class GameClient : IAsyncDisposable
             string json = await response.Content.ReadAsStringAsync();
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement;
-            var snapshot = GameSnapshotParser.ParsePlayers(root.GetProperty("players").GetRawText(), null, null);
-            if (root.TryGetProperty("roomName", out var roomName) && roomName.ValueKind == JsonValueKind.String)
-                snapshot.RoomName = roomName.GetString();
+            var players = root.ValueKind switch
+            {
+                JsonValueKind.Array => root,
+                JsonValueKind.Object => root.GetProperty("players"),
+                _ => throw new JsonException("Expected a player array or a session snapshot object.")
+            };
+            var snapshot = GameSnapshotParser.ParsePlayers(players.GetRawText(), null, null);
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                if (root.TryGetProperty("roomName", out var roomName) && roomName.ValueKind == JsonValueKind.String)
+                    snapshot.RoomName = roomName.GetString();
+                if (root.TryGetProperty("setup", out var setup) && setup.ValueKind == JsonValueKind.Object)
+                    snapshot.Setup = setup.Deserialize<SetupSnapshot>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                if (root.TryGetProperty("exploration", out var exploration))
+                    snapshot.Exploration = exploration.Deserialize<ExplorationSnapshot>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            }
             await Task.WhenAll(snapshot.Players.Where(player => player.VictoryPoints == null)
                 .Select(player => ReadVictoryPointsAsync(code, player)));
-            if (root.TryGetProperty("setup", out var setup) && setup.ValueKind == JsonValueKind.Object)
-                snapshot.Setup = setup.Deserialize<SetupSnapshot>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
-            snapshot.Exploration = root.GetProperty("exploration").Deserialize<ExplorationSnapshot>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
             return snapshot;
         }
         catch (Exception ex)
@@ -651,6 +661,7 @@ public class GameClient : IAsyncDisposable
             value => PlayerTradeRequested?.Invoke(value));
         _hub.On<BankTradeCompletedEvent>("BankTradeCompleted", value => BankTradeCompleted?.Invoke(value));
         _hub.On<ExplorerCreatedEvent>("ExplorerCreated", value => ExplorerCreated?.Invoke(value));
+        _hub.On<JsonElement>("DesicionRequired", _ => ExplorationChanged?.Invoke());
         _hub.On<Guid>("ExplorationChanged", _ => ExplorationChanged?.Invoke());
         _hub.On<ExplorerMovedEvent>("ExplorerMoved", value => ExplorerMoved?.Invoke(value));
         _hub.On<ExplorerConvertedToCampEvent>(
