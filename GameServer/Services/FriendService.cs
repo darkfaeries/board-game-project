@@ -5,14 +5,16 @@ namespace GameServer;
 public class FriendService : IFriendService
 {
     private readonly IFriendshipStore _store;
+    private readonly IGameStore _games;
     private readonly IFriendNotifier _notifier;
     private readonly IPresenceService _presence;
     private readonly ILogger<FriendService> _logger;
 
     public FriendService(IFriendshipStore store, IFriendNotifier notifier,
-        IPresenceService presence, ILogger<FriendService> logger)
+        IPresenceService presence, ILogger<FriendService> logger, IGameStore games)
     {
         _store = store;
+        _games = games;
         _notifier = notifier;
         _presence = presence;
         _logger = logger;
@@ -186,6 +188,16 @@ public class FriendService : IFriendService
 
         var names = await _store.GetUsernamesAsync(new[] { userId });
         var senderName = names.TryGetValue(userId, out var name) ? name : "Unknown";
+
+        var session = _games.GetSession(lobbyCode) ?? throw new FriendException("Комната не найдена.");
+        lock (session.Gate)
+        {
+            var state = session.GetGameState();
+            if (state.Status != GameStatus.WaitingForPlayers)
+                throw new FriendException("Игра уже началась.");
+            if (state.GetPlayer(userId) is null)
+                throw new FriendException("Вы не в этой комнате.");
+        }
 
         await _notifier.LobbyInviteAsync(friendId, new LobbyInviteDto(userId, senderName, lobbyCode));
     }

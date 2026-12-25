@@ -534,11 +534,8 @@ public partial class Client
                 RoomText(root, statusText, new Rectangle(822, y, 200, 65), 30, true, statusColor);
 
                 bool canInvite = friend.Status == PresenceStatus.Online || friend.Status == PresenceStatus.InLobby;
-                RoomButton(root, new Rectangle(1044, y + 5, 317, 55), "Пригласить", () => 
-                {
-                    _ = _networkClient.InviteFriendAsync(_networkClient.GameCode!, friend.UserId);
-                    SetRoomMessage($"Приглашение отправлено игроку {friend.Username}");
-                }, !_roomBusy && canInvite, true, size: 28);
+                RoomButton(root, new Rectangle(1044, y + 5, 317, 55), "Пригласить",
+                    () => _ = SendLobbyInviteAsync(friend), !_roomBusy && canInvite, true, size: 28);
                 
                 RoomRule(root, new Rectangle(305, y + 75, 1056, 1));
             }
@@ -546,6 +543,14 @@ public partial class Client
         RoomNotice(root, new Rectangle(305, 800, 1056, 40));
     }
     
+    private Task SendLobbyInviteAsync(FriendDto friend) =>
+        RunRoomRequest("Отправляем приглашение…", async () =>
+        {
+            if (_networkClient.GameCode is not { } code) return "Вы не в комнате.";
+            var result = await _networkClient.InviteFriendAsync(code, friend.UserId, _networkClient.AccountToken);
+            return result.Ok ? null : result.Error ?? "Не удалось отправить приглашение.";
+        }, () => SetRoomMessage($"Приглашение отправлено игроку {friend.Username}"));
+
     private void BuildAddFriend(Panel root)
     {
         RoomFrame(root, new Rectangle(220, 75, 1232, 806), "Поиск друзей");
@@ -654,9 +659,10 @@ public partial class Client
 private async Task SendFriendRequestAsync(Guid targetId, string username)
 {
     SetRoomMessage("Отправляем заявку...");
-    var result = await _networkClient.SendFriendRequestAsync(targetId);
+    var account = _networkClient.AccountToken;
+    var result = await _networkClient.SendFriendRequestAsync(targetId, account);
     
-    _menuUpdates.Enqueue(() =>
+    QueueSocialUpdate(account, () =>
     {
         if (result.Ok)
         {

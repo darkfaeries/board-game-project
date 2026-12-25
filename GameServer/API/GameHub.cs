@@ -149,22 +149,17 @@ partial class GameHub : Hub
             throw new HubException("Missing username in JWT claims.");
         }
 
-        var color = session.GivePlayerColor();
-        if (color == null)
+        lock (session.Gate)
         {
-            _logger.LogCritical($"Failed to join session: no available colors");
-            throw new HubException("No available colors for player");
-        }
+            if (session.GetGameState().Status != GameStatus.WaitingForPlayers)
+                throw new HubException("Игра уже началась.");
 
-        var player = new Player(userId, username, color.Value);
-
-        var result = session.JoinSession(player);
-        if (!result)
-        {
-            session.ReturnPlayerColor(player.Color);
-
-            _logger.LogCritical($"Failed to join session: player {player.Name} already exists");
-            throw new HubException("Player already exists");
+            var color = session.GivePlayerColor() ?? throw new HubException("No available colors for player");
+            if (!session.JoinSession(new Player(userId, username, color)))
+            {
+                session.ReturnPlayerColor(color);
+                throw new HubException("Player already exists");
+            }
         }
 
         await Groups.AddToGroupAsync(Context!.ConnectionId, code);

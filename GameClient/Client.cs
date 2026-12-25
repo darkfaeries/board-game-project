@@ -194,13 +194,13 @@ namespace GameClient
                 _snapshotDirty = true;
             };
             
-            _networkClient.LobbyInviteReceived += invite => _menuUpdates.Enqueue(() =>
+            _networkClient.LobbyInviteReceived += (invite, account) => QueueSocialUpdate(account, () =>
             {
                 _lobbyInvites.RemoveAll(i => i.FromUserId == invite.FromUserId);
                 _lobbyInvites.Add(invite);
                 SetRoomMessage($"{invite.FromUsername} приглашает вас в игру");
             });
-            _networkClient.FriendRequestReceived += request => _menuUpdates.Enqueue(() =>
+            _networkClient.FriendRequestReceived += (request, account) => QueueSocialUpdate(account, () =>
             {
                 if (_friendRequests.Any(r => r.RequestId == request.RequestId)) return;
                 _friendRequests.Add(request);

@@ -160,6 +160,7 @@ public partial class Client
             return result.Ok ? null : result.Error ?? "Не удалось войти в аккаунт.";
         }, () =>
         {
+            ClearSocialData();
             OpenRoomPage(RoomPage.Home);
             SetRoomMessage(register ? "Аккаунт создан." : "Вы вошли в аккаунт.");
         });
@@ -174,9 +175,25 @@ public partial class Client
             return result.Ok ? null : result.Error ?? "Не удалось выйти из аккаунта.";
         }, () =>
         {
+            ClearSocialData();
             _accountLoginDraft = "";
             _listedRooms = Array.Empty<RoomListing>();
             SetRoomMessage("Вы вышли из аккаунта.");
         });
     }
+
+    private void ClearSocialData()
+    {
+        _lobbyInvites.Clear();
+        _friendRequests.Clear();
+        _myFriends.Clear();
+        _searchResults.Clear();
+        _searchQueryDraft = "";
+    }
+
+    private void QueueSocialUpdate(CancellationToken account, Action update) =>
+        _menuUpdates.Enqueue(() =>
+        {
+            if (!account.IsCancellationRequested) update();
+        });
 }

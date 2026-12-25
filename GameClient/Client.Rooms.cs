@@ -221,9 +221,10 @@ public partial class Client
     private async Task RefreshFriendsAsync()
     {
         SetRoomMessage("Загружаем друзей...");
-        var result = await _networkClient.GetFriendsAsync();
+        var account = _networkClient.AccountToken;
+        var result = await _networkClient.GetFriendsAsync(account);
     
-        _menuUpdates.Enqueue(() =>
+        QueueSocialUpdate(account, () =>
         {
             if (result.Ok)
             {
@@ -410,9 +411,10 @@ public partial class Client
         }
 
         SetRoomMessage("Ищем...");
-        var result = await _networkClient.SearchUsersAsync(_searchQueryDraft);
+        var account = _networkClient.AccountToken;
+        var result = await _networkClient.SearchUsersAsync(_searchQueryDraft, account);
     
-        _menuUpdates.Enqueue(() =>
+        QueueSocialUpdate(account, () =>
         {
             if (result.Ok)
             {
@@ -430,9 +432,10 @@ public partial class Client
     private async Task RefreshRequestsAsync(bool showErrors)
     {
         if (!_networkClient.IsSignedInToAccount) return;
-        var result = await _networkClient.GetFriendRequestsAsync();
+        var account = _networkClient.AccountToken;
+        var result = await _networkClient.GetFriendRequestsAsync(account);
 
-        _menuUpdates.Enqueue(() =>
+        QueueSocialUpdate(account, () =>
         {
             if (result.Ok) _friendRequests = result.Value ?? new List<FriendRequestDto>();
             else if (showErrors) SetRoomMessage(result.Error ?? "Не удалось загрузить заявки", true);
@@ -445,11 +448,12 @@ public partial class Client
     private async Task RespondToRequestAsync(FriendRequestDto request, bool accept)
     {
         SetRoomMessage(accept ? "Принимаем заявку..." : "Отклоняем заявку...");
+        var account = _networkClient.AccountToken;
         var result = accept
-            ? await _networkClient.AcceptFriendRequestAsync(request.RequestId)
-            : await _networkClient.DeclineFriendRequestAsync(request.RequestId);
+            ? await _networkClient.AcceptFriendRequestAsync(request.RequestId, account)
+            : await _networkClient.DeclineFriendRequestAsync(request.RequestId, account);
 
-        _menuUpdates.Enqueue(() =>
+        QueueSocialUpdate(account, () =>
         {
             if (result.Ok)
             {
@@ -468,15 +472,17 @@ public partial class Client
     {
         if (_lobbyInvites.Count == 0) return;
 
+        var account = _networkClient.AccountToken;
         IReadOnlyList<RoomListing>? rooms = null;
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(account);
+            cts.CancelAfter(TimeSpan.FromSeconds(15));
             rooms = await _networkClient.GetRoomsAsync(cts.Token);
         }
         catch (Exception) { }
 
-        _menuUpdates.Enqueue(() =>
+        QueueSocialUpdate(account, () =>
         {
             if (rooms is not null)
             {
