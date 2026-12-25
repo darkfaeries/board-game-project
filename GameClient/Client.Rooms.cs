@@ -174,6 +174,7 @@ public partial class Client
             case RoomPage.Registration:
             case RoomPage.AccountLogin:
             case RoomPage.Achievements:
+            case RoomPage.Leaderboard:
                 OpenRoomPage(RoomPage.Home);
                 break;
             case RoomPage.Home when _gameStarted:
