@@ -28,7 +28,6 @@ public partial class Client
     // The current server only offers open rooms with the standard map.
     private bool _roomBusy;
     private bool _ownsRoom;
-    private bool _privateDraft;
     private MapChoice _mapDraft;
     private string _mapSeedDraft = "";
     private string _roomMessage = "";
@@ -207,7 +206,6 @@ public partial class Client
     private void OpenCreate()
     {
         _createReturnPage = _roomPage;
-        _privateDraft = false;
         _mapDraft = MapChoice.Standard;
         _mapSeedDraft = "";
         _roomNameDraft = "";
@@ -216,7 +214,6 @@ public partial class Client
 
     private void OpenSettings()
     {
-        _privateDraft = false;
         _roomNameDraft = _localRoomName;
         OpenRoomPage(RoomPage.Settings);
     }
@@ -235,7 +232,7 @@ public partial class Client
 
     private async Task EnterRoomAsync(string? code, bool create)
     {
-        if (_roomBusy || _isConnected || (create && _privateDraft)) return;
+        if (_roomBusy || _isConnected) return;
         _roomsRequest?.Cancel();
         _roomsRequest = null;
         string name = create ? _roomNameDraft.Trim() : "";
