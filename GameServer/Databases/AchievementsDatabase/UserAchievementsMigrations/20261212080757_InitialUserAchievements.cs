@@ -12,7 +12,7 @@ namespace GameServer.Databases.AchievementsDatabase.UserAchievementsMigrations
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.CreateTable(
-                name: "Achievements",
+                name: "UserAchievements",
                 columns: table => new
                 {
                     Username = table.Column<string>(type: "text", nullable: false),
@@ -23,12 +23,12 @@ namespace GameServer.Databases.AchievementsDatabase.UserAchievementsMigrations
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_Achievements", x => new { x.Username, x.AchievementCode });
+                    table.PrimaryKey("PK_UserAchievements", x => new { x.Username, x.AchievementCode });
                 });
 
             migrationBuilder.CreateIndex(
-                name: "IX_Achievements_AchievementCode",
-                table: "Achievements",
+                name: "IX_UserAchievements_AchievementCode",
+                table: "UserAchievements",
                 column: "AchievementCode");
         }
 
@@ -36,7 +36,7 @@ namespace GameServer.Databases.AchievementsDatabase.UserAchievementsMigrations
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.DropTable(
-                name: "Achievements");
+                name: "UserAchievements");
         }
     }
 }

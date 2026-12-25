@@ -10,6 +10,7 @@ public class UserAchievementsDbContext(DbContextOptions<UserAchievementsDbContex
     {
         modelBuilder.Entity<UserAchievement>(entity =>
         {
+            entity.ToTable("UserAchievements");
             entity.HasKey(achievement => new { achievement.Username, achievement.AchievementCode });
             entity.HasIndex(achievement => achievement.AchievementCode);
         });

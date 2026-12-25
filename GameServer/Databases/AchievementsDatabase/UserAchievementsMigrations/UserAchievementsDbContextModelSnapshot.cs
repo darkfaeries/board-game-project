@@ -43,7 +43,7 @@ namespace GameServer.Databases.AchievementsDatabase.UserAchievementsMigrations
 
                     b.HasIndex("AchievementCode");
 
-                    b.ToTable("Achievements");
+                    b.ToTable("UserAchievements");
                 });
 #pragma warning restore 612, 618
         }
