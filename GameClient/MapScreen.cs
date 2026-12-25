@@ -93,6 +93,10 @@ public partial class MapScreen
     {
         ResetResourceAnimations();
         ResetPointerInput();
+        _tutorialActive = false;
+        _tutorialSnapshot = null;
+        _savedLiveSnapshot = null;
+        _savedCollectedTribeNodes = null;
         _exploreOpen = _tradeOpen = false;
         _snapshot = null;
         _activePlayerPulseSeconds = 0f;
@@ -232,6 +236,7 @@ public partial class MapScreen
         _pixel?.Dispose();
         _circle?.Dispose();
         _ring?.Dispose();
+        DisposeTutorialTextures();
         _campTextures?.Dispose();
         _explorerTextures?.Dispose();
         _tigerTexture?.Dispose();
@@ -429,6 +434,11 @@ public partial class MapScreen
         UpdateExplorerAnimations((float)gameTime.ElapsedGameTime.TotalSeconds);
         _activePlayerPulseSeconds = (_activePlayerPulseSeconds +
             (float)gameTime.ElapsedGameTime.TotalSeconds) % ActivePlayerPulsePeriod;
+        if (_tutorialActive)
+        {
+            UpdateTutorial(gameTime, windowActive);
+            return;
+        }
 
         if (_message is not null)
         {
@@ -471,9 +481,10 @@ public partial class MapScreen
         {
             // A release after focus or turn changes cannot trigger the newly enabled action.
             bool click = _pointerPressOrigin is { } origin &&
-                         (EndTurnButton.Contains(cursor)
-                             ? _pressedTurnAction is { } action && action == AvailableTurnAction
-                             : !EndTurnButton.Contains(origin));
+                         (_tutorialActive ||
+                          (EndTurnButton.Contains(cursor)
+                              ? _pressedTurnAction is { } action && action == AvailableTurnAction
+                              : !EndTurnButton.Contains(origin)));
             _pointerPressOrigin = null;
             _pressedTurnAction = null;
             _pointerReady = true;
@@ -485,6 +496,11 @@ public partial class MapScreen
 
     private void HandleClick(Point point)
     {
+        if (_tutorialActive)
+        {
+            HandleTutorialClick(point);
+            return;
+        }
         if (IsGameOver)
         {
             if (VictoryMainMenuButtonBounds.Contains(point)) ReturnToMainMenuRequested?.Invoke();
@@ -777,6 +793,11 @@ public partial class MapScreen
 
     private void DrawHoveredActionTarget()
     {
+        if (_tutorialActive)
+        {
+            DrawTutorialBoardHighlights();
+            return;
+        }
         if (_snapshot?.Status == GameStatus.Setup)
         {
             if (!CanPlaceInitialCamp) return;
@@ -1281,15 +1302,17 @@ public partial class MapScreen
 
     private void DrawVictoryOverlay()
     {
+        EnsureTutorialTextures();
         _spriteBatch.Draw(_pixel, DesignArea, Color.Black * 0.68f);
         var panel = VictoryPanel;
-        Art("action-dialog-frame", panel);
+        DrawSoftBoxShadow(panel, spread: 34, offsetX: 0, offsetY: 14, Color.Black * 0.72f);
+        DrawDialogFrameNineSlice(panel, border: 28);
         string winner = _snapshot?.Players.FirstOrDefault(p => p.Id == _snapshot.WinnerPlayerId)?.DisplayName ?? "Неизвестный игрок";
         CenteredLabel("Игра окончена", new Rectangle(panel.X + 58, 415, panel.Width - 116, 55), 44);
         CenteredLabel("Победитель", new Rectangle(panel.X + 58, 481, panel.Width - 116, 30), 24,
             new Color(240, 196, 112));
         CenteredLabel(winner, new Rectangle(panel.X + 68, 514, panel.Width - 136, 68), 33, wrap: true);
-        DrawTradeControl("barter-gold", VictoryMainMenuButtonBounds, "В главное меню", 31, true, HudMouse);
+        DrawTradeControl("barter-gold", VictoryMainMenuButtonBounds, "В главное меню", 31, true, InteractiveHudMouse);
     }
 
     private void DrawMessage()
@@ -1304,7 +1327,9 @@ public partial class MapScreen
         var lines = WrapText(_message, panelWidth - 2 * inset, _numberFontSystem.GetFont(fontSize * 1.18f));
         int height = 2 * padding + lines.Count * lineHeight;
         var panel = new Rectangle(793, 1060 - height, panelWidth, height);
-        Art("action-dialog-frame", panel);
+        EnsureTutorialTextures();
+        DrawSoftBoxShadow(panel, spread: 20, offsetX: 0, offsetY: 8, Color.Black * 0.58f);
+        DrawDialogFrameNineSlice(panel, border: 20);
 
         var color = _messageIsError ? new Color(244, 157, 138) : Ivory;
         int y = panel.Y + padding;

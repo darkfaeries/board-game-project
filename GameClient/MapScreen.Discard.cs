@@ -53,9 +53,11 @@ public partial class MapScreen
     {
         if (_snapshot?.You is not { DiscardResourcesRequired: int required } player) return;
         var panel = DiscardPanel;
-        var mouse = HudMouse;
+        var mouse = InteractiveHudMouse;
 
-        Art("action-dialog-frame", panel);
+        EnsureTutorialTextures();
+        DrawSoftBoxShadow(panel, spread: 30, offsetX: 0, offsetY: 12, Color.Black * 0.68f);
+        DrawDialogFrameNineSlice(panel, border: 28);
         CenteredLabel("Сброс ресурсов", new Rectangle(panel.X + 64, 324, 652, 48), 42);
         int selected = _discardSelection.Values.Sum();
         CenteredLabel($"Выбрано {selected} из {required}", new Rectangle(panel.X + 64, 375, 652, 34), 28,
@@ -105,7 +107,9 @@ public partial class MapScreen
         int height = 196 + pendingPlayers.Length * rowHeight;
         var center = MapArea.Center;
         var panel = new Rectangle(center.X - width / 2, center.Y - height / 2, width, height);
-        Art("action-dialog-frame", panel);
+        EnsureTutorialTextures();
+        DrawSoftBoxShadow(panel, spread: 30, offsetX: 0, offsetY: 12, Color.Black * 0.68f);
+        DrawDialogFrameNineSlice(panel, border: 28);
 
         CenteredLabel("Ожидание сброса ресурсов", new Rectangle(panel.X + 56, panel.Y + 35, width - 112, 47), 39);
         _spriteBatch.Draw(_pixel, new Rectangle(center.X - 96, panel.Y + 98, 192, 2), Color.Wheat * .55f);

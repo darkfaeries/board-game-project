@@ -14,7 +14,8 @@ namespace GameClient
     public enum AppState
     {
         MainMenu,
-        InGame
+        InGame,
+        Tutorial
     }
 
     public partial class Client : Game
@@ -281,6 +282,11 @@ namespace GameClient
             _mapScreen.TradeWithBankRequested += (offer, resource) => _ = RunMapActionAsync(
                 () => _networkClient.TradeWithBankAsync(offer, resource), "Не удалось обменять ресурсы");
             _mapScreen.MenuRequested += () => OpenRoomPage(RoomPage.Home);
+            _mapScreen.TutorialFinished += () =>
+            {
+                _mapScreen.StopTutorial();
+                OpenRoomPage(RoomPage.Home);
+            };
             _mapScreen.ReturnToMainMenuRequested += () => _ = LeaveRoomAsync();
         }
 
@@ -408,17 +414,28 @@ namespace GameClient
             _graphics.ApplyChanges();
         }
 
+        private void OpenTutorial()
+        {
+            _roomsRequest?.Cancel();
+            _roomsRequest = null;
+            _roomDesktop.FocusedKeyboardWidget = null;
+            _mapScreen.StartTutorial();
+            _appState = AppState.Tutorial;
+        }
         protected override void Update(GameTime gameTime)
         {
             SdlInput.SyncDrawableResolution(Window, GraphicsDevice);
             while (_menuUpdates.TryDequeue(out var update)) update();
             if (Interlocked.Exchange(ref _gameStartEventPending, 0) == 1)
             {
+                if (_mapScreen.IsTutorialActive)
+                    _mapScreen.StopTutorial();
                 _gameStarted = true;
                 ShowGame();
             }
 
-            PumpSnapshot();
+            if (_appState != AppState.Tutorial)
+                PumpSnapshot();
 
             if (_appState == AppState.InGame)
             {
@@ -428,6 +445,10 @@ namespace GameClient
                 {
                     OpenRoomPage(RoomPage.Home);
                 }
+            }
+            else if (_appState == AppState.Tutorial)
+            {
+                _mapScreen.Update(gameTime, IsActive);
             }
             if (_appState == AppState.MainMenu)
                 _mapScreen.ResetPointerInput();
@@ -579,7 +600,7 @@ namespace GameClient
             {
                 DrawRoomUi();
             }
-            else if (_appState == AppState.InGame)
+            else if (_appState is AppState.InGame or AppState.Tutorial)
             {
                 _mapScreen.Draw(gameTime);
             }

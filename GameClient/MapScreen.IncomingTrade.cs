@@ -26,10 +26,12 @@ public partial class MapScreen
     {
         if (_snapshot?.PendingTrade is not { } trade) return;
         var panel = IncomingTradePanel;
-        var mouse = HudMouse;
+        var mouse = InteractiveHudMouse;
 
+        EnsureTutorialTextures();
         _spriteBatch.Draw(_pixel, DesignArea, Color.Black * .42f);
-        Art("action-dialog-frame", panel);
+        DrawSoftBoxShadow(panel, spread: 32, offsetX: 0, offsetY: 14, Color.Black * 0.68f);
+        DrawDialogFrameNineSlice(panel, border: 28);
         string title = trade.Request.Count == 0 ? "Подарок" :
             trade.Offer.Count == 0 ? "Просьба о ресурсах" : "Предложение обмена";
         CenteredLabel(title, new Rectangle(panel.X + 64, 279, panel.Width - 128, 51), 46);
