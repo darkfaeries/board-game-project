@@ -193,6 +193,7 @@ public class GameService : IGameService
 
             var roll = session.RollSetupDice();
             state.SetupRolls.Add(playerId, roll);
+            state.LatestSetupRolls[playerId] = roll;
 
             var playersStillRolling = activePlayers
                 .Where(id => !state.SetupRolls.ContainsKey(id))

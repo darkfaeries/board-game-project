@@ -148,18 +148,11 @@ public class MeshBuilder
 
     public Mesh Build(GraphicsDevice device)
     {
-        if (_vertices.Count > ushort.MaxValue)
-            throw new InvalidOperationException("Too many vertices for 16-bit indices");
-
         var vertexBuffer = new VertexBuffer(device, VertexPositionColor.VertexDeclaration, _vertices.Count, BufferUsage.WriteOnly);
         vertexBuffer.SetData(_vertices.ToArray());
 
-        var indices16 = new short[_indices.Count];
-        for (int i = 0; i < _indices.Count; i++)
-            indices16[i] = (short)_indices[i];
-
-        var indexBuffer = new IndexBuffer(device, IndexElementSize.SixteenBits, indices16.Length, BufferUsage.WriteOnly);
-        indexBuffer.SetData(indices16);
+        var indexBuffer = new IndexBuffer(device, IndexElementSize.ThirtyTwoBits, _indices.Count, BufferUsage.WriteOnly);
+        indexBuffer.SetData(_indices.ToArray());
 
         return new Mesh(vertexBuffer, indexBuffer, _indices.Count / 3);
     }
@@ -274,19 +267,12 @@ public class TexturedMeshBuilder
 
     public TexturedMesh Build(GraphicsDevice device)
     {
-        if (_vertices.Count > ushort.MaxValue)
-            throw new InvalidOperationException("Too many vertices for 16-bit indices");
-
         var vertexBuffer = new VertexBuffer(
             device, VertexPositionTexture.VertexDeclaration, Math.Max(1, _vertices.Count), BufferUsage.WriteOnly);
         if (_vertices.Count > 0) vertexBuffer.SetData(_vertices.ToArray());
 
-        var indices16 = new short[_indices.Count];
-        for (int i = 0; i < _indices.Count; i++)
-            indices16[i] = (short)_indices[i];
-
-        var indexBuffer = new IndexBuffer(device, IndexElementSize.SixteenBits, Math.Max(1, indices16.Length), BufferUsage.WriteOnly);
-        if (indices16.Length > 0) indexBuffer.SetData(indices16);
+        var indexBuffer = new IndexBuffer(device, IndexElementSize.ThirtyTwoBits, Math.Max(1, _indices.Count), BufferUsage.WriteOnly);
+        if (_indices.Count > 0) indexBuffer.SetData(_indices.ToArray());
 
         return new TexturedMesh(vertexBuffer, indexBuffer, _indices.Count / 3);
     }

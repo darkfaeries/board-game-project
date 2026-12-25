@@ -39,13 +39,67 @@ public partial class MapScreen
         }
     }
 
-    private Matrix BoardToHud
+    private float _zoom = 1f;
+    private Vector2 _pan;
+    private Point? _dragPoint;
+    private int? _lastWheel;
+    private readonly RasterizerState _mapClip = new() { CullMode = CullMode.None, ScissorTestEnable = true };
+
+    private float BoardScale
     {
         get
         {
             var size = _boardMax - _boardMin;
-            float scale = Math.Min(MapArea.Width / size.X, MapArea.Height / size.Y);
-            var offset = MapArea.Center.ToVector2() - (_boardMax + _boardMin) * (scale / 2);
+            return _zoom * Math.Min(MapArea.Width / size.X, MapArea.Height / size.Y);
+        }
+    }
+
+    private void UpdateCamera(Point cursor, MouseState mouse)
+    {
+        int wheel = mouse.ScrollWheelValue;
+        int delta = wheel - (_lastWheel ?? wheel);
+        _lastWheel = wheel;
+        if (IsGameOver || HasIncomingTradeForMe || HasPendingDiscards || _tradeOpen || _exploreOpen)
+        {
+            _dragPoint = null;
+            return;
+        }
+
+        if (mouse.LeftButton == ButtonState.Released)
+        {
+            _dragPoint = null;
+            if (delta == 0 || !MapArea.Contains(cursor)) return;
+
+            float previous = _zoom;
+            _zoom = Math.Clamp(previous * MathF.Pow(1.15f, delta / 120f), 1f, 6f);
+            // Keep the world position under the cursor fixed while scaling.
+            var anchor = cursor.ToVector2() - MapArea.Center.ToVector2();
+            _pan = anchor + (_pan - anchor) * (_zoom / previous);
+        }
+        else
+        {
+            if (_dragPoint == null && _pointerPressOrigin is Point start && MapArea.Contains(start)
+                && Vector2.DistanceSquared(start.ToVector2(), cursor.ToVector2()) >= 36)
+            {
+                _dragPoint = start;
+                _pointerPressOrigin = null; // Dragging must not place a camp on release.
+            }
+            if (_dragPoint is not Point last) return;
+            _pan += (cursor - last).ToVector2();
+            _dragPoint = cursor;
+        }
+
+        var overflow = (_boardMax - _boardMin) * BoardScale - MapArea.Size.ToVector2();
+        var limit = Vector2.Max(Vector2.Zero, overflow / 2);
+        _pan = Vector2.Clamp(_pan, -limit, limit);
+    }
+
+    private Matrix BoardToHud
+    {
+        get
+        {
+            float scale = BoardScale;
+            var offset = MapArea.Center.ToVector2() + _pan - (_boardMax + _boardMin) * (scale / 2);
             return Matrix.CreateScale(scale, scale, 1) * Matrix.CreateTranslation(offset.X, offset.Y, 0);
         }
     }
@@ -68,7 +122,7 @@ public partial class MapScreen
     private void Art(string key, Rectangle bounds, Color? tint = null) =>
         _spriteBatch.Draw(_art[key], bounds, tint ?? Color.White);
 
-    private void DrawSidebarFrame()
+    private void DrawPanelFrame(Rectangle bounds)
     {
         var texture = _art["action-dialog-frame"];
         const int sourceBorder = 92;
@@ -81,11 +135,11 @@ public partial class MapScreen
             var source = new Rectangle(sourceX, sourceY,
                 col == 1 ? texture.Width - 2 * sourceBorder : sourceBorder,
                 row == 1 ? texture.Height - 2 * sourceBorder : sourceBorder);
-            int x = col == 2 ? Sidebar.Right - border : Sidebar.X + col * border;
-            int y = row == 2 ? Sidebar.Bottom - border : Sidebar.Y + row * border;
+            int x = col == 2 ? bounds.Right - border : bounds.X + col * border;
+            int y = row == 2 ? bounds.Bottom - border : bounds.Y + row * border;
             var destination = new Rectangle(x, y,
-                col == 1 ? Sidebar.Width - 2 * border : border,
-                row == 1 ? Sidebar.Height - 2 * border : border);
+                col == 1 ? bounds.Width - 2 * border : border,
+                row == 1 ? bounds.Height - 2 * border : border);
             _spriteBatch.Draw(texture, destination, source, Color.White);
         }
     }
@@ -209,15 +263,18 @@ public partial class MapScreen
             }
         }
         DrawPaintedButton(MenuButton, "Меню", true, MenuButton.Contains(mouse));
-        DrawSidebarFrame();
+        DrawPanelFrame(Sidebar);
         CenteredLabel("Ваше племя", new Rectangle(1510, 151, 346, 48), 38);
         if (game.You is { } me) DrawTribe(me, mouse);
-        DrawPaintedButton(ExploreButton, CanConfirmMove ? $"Переместить ({_selectedRoute.Count - 1})" : "Исследовать",
-            CanBuild, _exploreOpen || ExploreButton.Contains(mouse), "explore", fontSize: 32);
+        DrawPaintedButton(ExploreButton, HasMoveRoute ? $"Переместить ({_selectedRoute.Count - 1})" : "Исследовать",
+            CanBuild && (!HasMoveRoute || CanConfirmMove), _exploreOpen || ExploreButton.Contains(mouse), "explore", fontSize: 32);
         DrawPaintedButton(CampButton, "Лагерь", CanBuild, _boardActionMode == BoardActionMode.ConvertToCamp || CampButton.Contains(mouse), "camp", fontSize: 32);
         DrawPaintedButton(TradeButton, "Обмен", CanTrade, _tradeOpen || TradeButton.Contains(mouse), "trade", fontSize: 32);
         bool rollPhase = game.Status == GameStatus.Playing && game.Phase == TurnPhase.Roll && !game.RollUsed;
-        DrawPaintedButton(EndTurnButton, rollPhase ? "Бросить кубики" : EndTurnLabel,
+        string turnLabel = game.Status == GameStatus.Setup
+            ? game.Phase == TurnPhase.SetupRoll ? "Бросить кубики" : "Расстановка"
+            : rollPhase ? "Бросить кубики" : EndTurnLabel;
+        DrawPaintedButton(EndTurnButton, turnLabel,
             AvailableTurnAction is not null, EndTurnButton.Contains(mouse), amber: true, fontSize: 30);
 
         if (_exploreOpen && CanBuild)
@@ -245,6 +302,7 @@ public partial class MapScreen
         }
         if (HasIncomingTradeForMe) DrawIncomingTradePanel();
         DrawMessage();
+        if (MyChoice is { } choice) DrawExplorationChoice(choice);
         if (IsGameOver) DrawVictoryOverlay();
         DrawResourceProductionTooltip();
         _spriteBatch.End();
@@ -286,6 +344,8 @@ public partial class MapScreen
             var upgradeButton = new Rectangle(row.Right - 39, row.Y + 3, 37, 37);
             DrawTradeControl("barter-plus", upgradeButton, "", 0, canUpgrade, mouse);
         }
+        if (HasExplorationOptions) return;
+
         Art("dock", ResourcePanelBounds);
         for (int i = 0; i < Resources.Length; i++)
         {

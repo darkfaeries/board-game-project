@@ -81,10 +81,17 @@ partial class GameHub : Hub
         });
     }
 
-    public async Task<string> CreateSession()
+    public Task<string> CreateSession() => CreateSessionWithMap(MapType.Classic, null);
+
+    public async Task<string> CreateSessionWithMap(MapType mapType, int? seed)
     {
+        if (!Enum.IsDefined(typeof(MapType), mapType))
+        {
+            _logger.LogError($"Invalid map type: {mapType}");
+            throw new HubException("Invalid map type");
+        }
         var ownerId = GetUserIdFromContext();
-        var session = _store.CreateSession();
+        var session = _store.CreateSession(mapType, seed);
         session.OwnerId = ownerId;
 
         await Groups.AddToGroupAsync(Context.ConnectionId, session.Code.ToString());
@@ -128,6 +135,14 @@ partial class GameHub : Hub
             NextPlayerId = turnResult.NextPlayer.Id,
             NextPlayerUsername = turnResult.NextPlayer.Name
         });
+    }
+
+    public BoardLayout GetBoardLayout(string code)
+    {
+        var state = _store.GetSession(code)?.GetGameState();
+        if (state?.GetPlayer(GetUserIdFromContext()) == null)
+            throw new HubException("Join the session first.");
+        return BoardLayout.FromBoard(state.Board);
     }
 
     public async Task<int> JoinSession(string code)
@@ -371,22 +386,16 @@ partial class GameHub : Hub
             throw new HubException("Player not found.");
         }
 
-        var decision = session.GetGameState().PendingDecisions
-            .FirstOrDefault(d => d is TradeDecision tradeDecision 
-            && tradeDecision.TradeId == tradeId && tradeDecision.TargetPlayerId == player.Id);
-
-        if (decision == null)
+        lock (session.Gate)
         {
-            _logger.LogWarning($"Player {player.Id} attempted to submit a trade decision without a pending decision.");
-            throw new HubException("You do not have a pending decision to submit a trade.");
-        }
+            var decision = session.GetGameState().PendingDecisions.OfType<TradeDecision>()
+                .FirstOrDefault(d => d.TradeId == tradeId && d.TargetPlayerId == player.Id &&
+                    d.SourcePlayerId == playerId);
+            if (decision == null)
+                throw new HubException("You do not have a pending decision to submit a trade.");
 
-        var result = _gameService.SubmitTradeDecision(session, tradeId, isAccepted);
-
-        if (!result)
-        {
-            _logger.LogWarning($"Failed to submit trade decision for player {player.Id}.");
-            throw new HubException($"Failed to submit trade decision for player {player.Id}.");
+            if (!_gameService.SubmitTradeDecision(session, tradeId, isAccepted))
+                throw new HubException("Failed to complete trade. Check the available resources.");
         }
 
         await Clients.Group(code).SendAsync("TradeDecisionSubmitted", new
@@ -451,6 +460,9 @@ partial class GameHub : Hub
                 _logger.LogWarning($"Trade target {targetPlayerId} was not found.");
                 throw new HubException("Target player was not found.");
             }
+
+            if (!TradeDecision.HasValidResources(offeredResources, requestedResources))
+                throw new HubException("Trade must contain at least one resource with a positive amount.");
 
             tradeId = _gameService.TradeWithPlayer(
                 session, player.Id, targetPlayerId, offeredResources, requestedResources);
@@ -705,6 +717,9 @@ partial class GameHub : Hub
             await Clients.Group(code).SendAsync(
                 "ExplorerMoved", new { Id = playerId, Route = moveResult });
 
+        if (moveResult == null)
+            await Clients.Group(code).SendAsync("ExplorationChanged", playerId);
+
         if (decision != null)
             await Clients.Group(code).SendAsync("DesicionRequired", (object)decision);
     }
@@ -926,7 +941,6 @@ partial class GameHub : Hub
     {
         var userIdString = Context?.User?.FindFirstValue(ClaimTypes.NameIdentifier)
                            ?? Context?.User?.FindFirstValue(JwtRegisteredClaimNames.Sub);
-
         if (Guid.TryParse(userIdString, out var userId))
         {
             return userId;

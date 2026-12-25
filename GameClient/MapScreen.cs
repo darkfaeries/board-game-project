@@ -14,7 +14,7 @@ public partial class MapScreen
 
     private enum BoardActionMode { None, CreateExplorer, MoveExplorer, ConvertToCamp }
     private enum TradeMode { Player, Bank }
-    private enum TurnButtonAction { Roll, Advance }
+    private enum TurnButtonAction { Roll, SetupRoll, Advance }
 
     private GraphicsDevice _graphicsDevice;
     private Microsoft.Xna.Framework.Content.ContentManager _content;
@@ -32,6 +32,8 @@ public partial class MapScreen
 
     private Mesh? _boardMesh;
     private Mesh _nodeMesh = null!;
+    private TexturedMesh? _desertMesh;
+    private Texture2D _desertTexture = null!;
     private TexturedMesh _regularPathMesh = null!;
     private TexturedMesh _explorationPathMesh = null!;
     private Texture2D _routeTexture = null!;
@@ -50,6 +52,7 @@ public partial class MapScreen
 
     // Действия игрока на карте.
     public event Action? RollRequested;
+    public event Action? SetupRollRequested;
     public event Action? EndTurnRequested;
     public event Action<AxialCoords>? InitialPlacementRequested;
     public event Action<AxialCoords>? CreateExplorerRequested;
@@ -104,7 +107,6 @@ public partial class MapScreen
         _tradeRequest.Clear();
         _discardSelection.Clear();
         _collectedTribeNodes.Clear();
-        _collectedExplorationPaths.Clear();
         _explorerAnimations.Clear();
         _tribeCounterPlayerCount = null;
         _bankResourceToGet = ResourceType.Meat;
@@ -176,6 +178,33 @@ public partial class MapScreen
         _numberTokenTexture = MapTextureProcessor.Load(_graphicsDevice,
             System.IO.Path.Combine(TileDirectory, "NumberToken.png"),
             new MapRenderSettings { EnableEnhancements = false, EnableMipmaps = true }, false);
+        _pixel = new Texture2D(_graphicsDevice, 1, 1);
+        _pixel.SetData(new[] { Color.White });
+        _circle = CreateCircleTexture(128);
+        _ring = CreateRingTexture(128);
+        LoadPieceTextures();
+
+        LoadTerrainTextures();
+        _desertTexture = MapTextureProcessor.Load(_graphicsDevice,
+            System.IO.Path.Combine(TileDirectory, "desertified.png"),
+            new MapRenderSettings { EnableEnhancements = false, EnableMipmaps = true }, false);
+        _routeTexture = MapTextureProcessor.Load(_graphicsDevice, System.IO.Path.Combine(TileDirectory, "Route.png"), _renderSettings, true);
+        CreateMapSamplers();
+        _routeVisibleBounds = FindVisibleBounds(_routeTexture);
+        RebuildBoardMesh();
+    }
+
+    private void RebuildBoardMesh()
+    {
+        _boardMesh?.Dispose();
+        _regularPathMesh?.Dispose();
+        _explorationPathMesh?.Dispose();
+        UnloadResourceHighlight();
+        _boardMesh = BuildBoardMesh();
+        RebuildDesertMesh();
+        RebuildNodeMesh();
+        LoadResourceHighlight();
+
         _numberTokenLabels.Clear();
         foreach (int number in _board.Hexes.Values.Select(hex => hex.NumberToken).Where(n => n > 0).Distinct())
         {
@@ -186,36 +215,27 @@ public partial class MapScreen
             _numberTokenLabels[number] = (text,
                 new Vector2((bounds.X + bounds.X2) / 2f, (bounds.Y + bounds.Y2) / 2f), scale);
         }
-
-        _pixel = new Texture2D(_graphicsDevice, 1, 1);
-        _pixel.SetData(new[] { Color.White });
-        _circle = CreateCircleTexture(128);
-        _ring = CreateRingTexture(128);
-        LoadPieceTextures();
-
-        LoadTerrainTextures();
-        _routeTexture = MapTextureProcessor.Load(_graphicsDevice, System.IO.Path.Combine(TileDirectory, "Route.png"), _renderSettings, true);
-        CreateMapSamplers();
-        _routeVisibleBounds = FindVisibleBounds(_routeTexture);
-        _boardMesh = BuildBoardMesh();
-        _nodeMesh = BuildNodeMesh();
-        LoadResourceHighlight();
     }
 
     public void UnloadContent()
     {
+        _mapClip.Dispose();
         _boardMesh?.Dispose();
         _nodeMesh?.Dispose();
         _regularPathMesh?.Dispose();
         _explorationPathMesh?.Dispose();
         _routeTexture?.Dispose();
         _numberTokenTexture?.Dispose();
+        _desertMesh?.Dispose();
+        _desertTexture?.Dispose();
         _numberTokenLabels.Clear();
         _pixel?.Dispose();
         _circle?.Dispose();
         _ring?.Dispose();
         _campTextures?.Dispose();
         _explorerTextures?.Dispose();
+        _tigerTexture?.Dispose();
+        _neanderthalTexture?.Dispose();
         foreach (var mesh in _terrainMeshes.Values)
             mesh.Dispose();
         foreach (var texture in _terrainTextures.Values)
@@ -277,13 +297,13 @@ public partial class MapScreen
         _regularPathMesh = regularPaths.Build(_graphicsDevice);
         _explorationPathMesh = explorationPaths.Build(_graphicsDevice);
 
-        // Include off-tile graph vertices and marker extents in the fit, without
-        // changing the camera whenever a tribe counter is collected.
+        // A camp or explorer can occupy an edge node. Fit the full piece and its glow.
+        var pieceMargin = new Vector2(Math.Max(CampSize, ExplorerSize) / 2f + .12f);
         foreach (var node in _board.Nodes.Values)
         {
             Vector2 position = HexLayout.ToWorld(node.Coords);
-            mb.IncludePoint(position - new Vector2(0.22f));
-            mb.IncludePoint(position + new Vector2(0.22f));
+            mb.IncludePoint(position - pieceMargin);
+            mb.IncludePoint(position + pieceMargin);
         }
         _boardMin = mb.Min;
         _boardMax = mb.Max;
@@ -294,6 +314,21 @@ public partial class MapScreen
             pair => pair.Value.Build(_graphicsDevice));
         // With textured terrain and sprite tokens, this builder contains only bounds.
         return hasUntexturedHexes ? mb.Build(_graphicsDevice) : null;
+    }
+
+    private void RebuildDesertMesh()
+    {
+        _desertMesh?.Dispose();
+        _desertMesh = null;
+        var deserts = _board.Hexes.Values.Where(hex => hex.IsDesertified).ToArray();
+        if (deserts.Length == 0) return;
+
+        var builder = new TexturedMeshBuilder();
+        foreach (var hex in deserts)
+            builder.AddHexagon(HexLayout.ToWorld(hex.Coords), HexLayout.HexCorners(hex.Coords), 1f,
+                _desertTexture.Width, _desertTexture.Height, new Vector2(.5f));
+
+        _desertMesh = builder.Build(_graphicsDevice);
     }
 
     private void LoadTerrainTextures()
@@ -403,11 +438,13 @@ public partial class MapScreen
         }
 
         UpdateResourceHighlight((float)gameTime.ElapsedGameTime.TotalSeconds, windowActive ? HudMouse : null);
-        UpdatePointerInput(windowActive ? HudMouse : null, Mouse.GetState().LeftButton == ButtonState.Pressed);
+        UpdatePointerInput(windowActive ? HudMouse : null, Mouse.GetState());
     }
 
     public void ResetPointerInput()
     {
+        _dragPoint = null;
+        _lastWheel = null;
         ResetResourceHighlight();
         _pointerReady = false;
         _pointerWasPressed = false;
@@ -415,7 +452,7 @@ public partial class MapScreen
         _pressedTurnAction = null;
     }
 
-    private void UpdatePointerInput(Point? point, bool pressed)
+    private void UpdatePointerInput(Point? point, MouseState mouse)
     {
         if (point is not { } cursor || !DesignArea.Contains(cursor))
         {
@@ -423,6 +460,8 @@ public partial class MapScreen
             return;
         }
 
+        UpdateCamera(cursor, mouse);
+        bool pressed = mouse.LeftButton == ButtonState.Pressed;
         if (pressed && !_pointerWasPressed)
         {
             _pointerPressOrigin = _pointerReady ? cursor : null;
@@ -453,6 +492,7 @@ public partial class MapScreen
         }
         if (MenuButton.Contains(point)) { MenuRequested?.Invoke(); return; }
         if (_snapshot is null || Busy) return;
+        if (MyChoice is { } choice) { HandleExplorationClick(choice, point); return; }
         if (HasIncomingTradeForMe) { HandleIncomingTradeClick(point); return; }
         if (HasPendingDiscards)
         {
@@ -462,6 +502,7 @@ public partial class MapScreen
         if (EndTurnButton.Contains(point))
         {
             if (AvailableTurnAction == TurnButtonAction.Roll) RollRequested?.Invoke();
+            else if (AvailableTurnAction == TurnButtonAction.SetupRoll) SetupRollRequested?.Invoke();
             else if (AvailableTurnAction == TurnButtonAction.Advance) EndTurnRequested?.Invoke();
             return;
         }
@@ -492,6 +533,7 @@ public partial class MapScreen
 
     private TurnButtonAction? AvailableTurnAction =>
         HasPendingDiscards || HasPendingTrade ? null :
+        CanRollSetupDice ? TurnButtonAction.SetupRoll :
         CanRoll ? TurnButtonAction.Roll : CanEndTurn ? TurnButtonAction.Advance : null;
 
     private bool CanBuild => !IsGameOver && !Busy && _snapshot?.IsMyTurn == true &&
@@ -500,8 +542,12 @@ public partial class MapScreen
     private bool CanTrade => !IsGameOver && !Busy && _snapshot?.IsMyTurn == true &&
                              _snapshot.Status == GameStatus.Playing &&
                              _snapshot.Phase == TurnPhase.Trade;
+    private bool CanRollSetupDice => !IsGameOver && !Busy &&
+        _snapshot is { Status: GameStatus.Setup, Phase: TurnPhase.SetupRoll, YouPlayerId: Guid playerId, Setup: { } setup } &&
+        setup.PlayersToRoll.Contains(playerId);
+
     private bool CanPlaceInitialCamp => !IsGameOver && !Busy && _snapshot?.Status == GameStatus.Setup &&
-                                        _snapshot.IsMyTurn;
+                                        _snapshot.Phase != TurnPhase.SetupRoll && _snapshot.IsMyTurn;
     private bool HasPendingTrade => _snapshot?.PendingTrade is not null;
     private bool HasIncomingTradeForMe => _snapshot?.PendingTrade is { } trade &&
                                           _snapshot.YouPlayerId is Guid myId &&
@@ -570,7 +616,10 @@ public partial class MapScreen
         _ => progressType.ToString(),
     };
 
-    private bool CanConfirmMove => _boardActionMode == BoardActionMode.MoveExplorer && _selectedRoute.Count > 1;
+    private bool HasMoveRoute => _boardActionMode == BoardActionMode.MoveExplorer && _selectedRoute.Count > 1;
+
+    private bool CanConfirmMove => HasMoveRoute && !IsOccupied(_selectedRoute[^1]);
+    private const string ContinueRouteHint = "Через занятый узел можно пройти. Завершите путь на свободном узле.";
 
     private bool HandleBoardActionButtonClick(Point point)
     {
@@ -581,6 +630,7 @@ public partial class MapScreen
                 MoveExplorerRequested?.Invoke(new List<AxialCoords>(_selectedRoute));
                 SelectBoardAction(BoardActionMode.None);
             }
+            else if (HasMoveRoute) ShowMessage(ContinueRouteHint, isError: false);
             else _exploreOpen = !_exploreOpen;
             return true;
         }
@@ -651,7 +701,7 @@ public partial class MapScreen
                     _selectedExplorer = coords;
                     _selectedRoute.Clear();
                     _selectedRoute.Add(coords);
-                    ShowMessage("Выберите соседние свободные узлы по маршруту, затем снова нажмите «Переместить».", isError: false);
+                    ShowMessage("Выбирайте соседние узлы. Последний узел должен быть свободным.", isError: false);
                     return;
                 }
 
@@ -659,7 +709,10 @@ public partial class MapScreen
                 {
                     int routeIndex = _selectedRoute.FindIndex(position => position.Equals(coords));
                     if (routeIndex >= 0 && routeIndex < _selectedRoute.Count - 1)
+                    {
                         _selectedRoute.RemoveRange(routeIndex + 1, _selectedRoute.Count - routeIndex - 1);
+                        ShowRouteHint();
+                    }
                     return;
                 }
 
@@ -668,10 +721,17 @@ public partial class MapScreen
                 else
                 {
                     _selectedRoute.Add(coords);
-                    ShowMessage($"Шагов в маршруте: {_selectedRoute.Count - 1}. Нажмите «Переместить».", isError: false);
+                    ShowRouteHint();
                 }
                 break;
         }
+    }
+
+    private void ShowRouteHint()
+    {
+        if (!HasMoveRoute) ShowMessage("Выберите соседний узел.", isError: false);
+        else if (!CanConfirmMove) ShowMessage(ContinueRouteHint, isError: false);
+        else ShowMessage($"Шагов в маршруте: {_selectedRoute.Count - 1}. Нажмите «Переместить».", isError: false);
     }
 
     private bool HandleInitialPlacementClick(Point screenPoint)
@@ -697,6 +757,7 @@ public partial class MapScreen
 
     private Node? GetNodeAtScreenPoint(Point screenPoint)
     {
+        if (!MapArea.Contains(screenPoint) || _dragPoint != null) return null;
         Matrix inverse = Matrix.Invert(BoardToHud);
         Vector2 worldPoint = Vector2.Transform(new Vector2(screenPoint.X, screenPoint.Y), inverse);
 
@@ -819,8 +880,6 @@ public partial class MapScreen
 
         if (!from.NodeGetNodeNeighbors().Contains(coords))
             error = "Следующий узел маршрута должен быть соседним.";
-        else if (IsOccupied(coords))
-            error = "Узел уже занят.";
         else if (_board.BlockedPaths.Contains(path))
             error = "Этот проход закрыт.";
         else if (!HasResources(player, (ResourceType.Meat, meatCost)))
@@ -868,9 +927,9 @@ public partial class MapScreen
                 ShowMessage("Выберите игрока для обмена.");
                 return;
             }
-            if (request.Count == 0)
+            if (offer.Count == 0 && request.Count == 0)
             {
-                ShowMessage("Выберите ресурсы, которые хотите попросить.");
+                ShowMessage("Выберите хотя бы один ресурс.");
                 return;
             }
             if (offer.Keys.Any(request.ContainsKey))
@@ -916,7 +975,11 @@ public partial class MapScreen
         _textureEffect.Projection = _effect.Projection;
         _textureEffect.World = world;
 
-        _graphicsDevice.RasterizerState = RasterizerState.CullNone;
+        var previousClip = _graphicsDevice.ScissorRectangle;
+        var topLeft = Vector2.Transform(MapArea.Location.ToVector2(), HudToScreen).ToPoint();
+        var bottomRight = Vector2.Transform((MapArea.Location + MapArea.Size).ToVector2(), HudToScreen).ToPoint();
+        _graphicsDevice.ScissorRectangle = new Rectangle(viewport.Bounds.Location + topLeft, bottomRight - topLeft);
+        _graphicsDevice.RasterizerState = _mapClip;
         _graphicsDevice.DepthStencilState = DepthStencilState.None;
         _graphicsDevice.BlendState = BlendState.AlphaBlend;
         _graphicsDevice.SamplerStates[0] = _terrainSampler;
@@ -931,6 +994,15 @@ public partial class MapScreen
         DrawResourceTerrainHighlight(world);
         DrawProductionTiles(world);
 
+        if (_desertMesh is not null)
+        {
+            _graphicsDevice.BlendState = BlendState.AlphaBlend;
+            _graphicsDevice.SamplerStates[0] = _terrainSampler;
+            _textureEffect.DiffuseColor = new Vector3(1f - ResourceTerrainDimming * _resourceHighlightAlpha);
+            _desertMesh.Draw(_graphicsDevice, _textureEffect, _desertTexture);
+            _textureEffect.DiffuseColor = Vector3.One;
+        }
+
         _graphicsDevice.BlendState = BlendState.AlphaBlend;
         _graphicsDevice.SamplerStates[0] = _routeSampler;
         _regularPathMesh.Draw(_graphicsDevice, _textureEffect, _routeTexture);
@@ -940,27 +1012,32 @@ public partial class MapScreen
         // Golden edges remain visible over Route; tokens, nodes and pieces stay above them.
         DrawResourceTerrainContours();
 
-        _spriteBatch.Begin(transformMatrix: world, samplerState: SamplerState.LinearClamp);
+        _spriteBatch.Begin(transformMatrix: world, rasterizerState: _mapClip, samplerState: SamplerState.LinearClamp);
         foreach (var hex in _board.Hexes.Values)
             DrawNumberToken(hex);
         _spriteBatch.End();
         // Keep tribe markers above terrain effects and number tokens.
         _nodeMesh.Draw(_graphicsDevice, _effect);
-        _spriteBatch.Begin(transformMatrix: world, samplerState: SamplerState.LinearClamp);
+        _spriteBatch.Begin(transformMatrix: world, rasterizerState: _mapClip, samplerState: SamplerState.LinearClamp);
         DrawHoveredActionTarget();
         DrawSelectedRoute();
         DrawExplorationCounters();
         DrawPieces();
         _spriteBatch.End();
 
+        _graphicsDevice.RasterizerState = RasterizerState.CullNone;
+        _graphicsDevice.ScissorRectangle = previousClip;
         DrawHud();
     }
 
     private void DrawNumberToken(Hex hex)
     {
-        if (hex.NumberToken <= 0) return;
+        if (hex.IsDesertified || hex.NumberToken <= 0) return;
 
         Vector2 center = HexLayout.ToWorld(hex.Coords);
+        if (_snapshot?.Exploration is { } state &&
+            (hex.Coords.Equals(state.Tiger) || hex.Coords.Equals(state.Neanderthal)))
+            center.X -= .38f;
         float productionAlpha = ProductionTokenAlpha(hex.Coords);
         if (productionAlpha > 0)
             DrawDisc(center, NumberTokenDiameter * 1.3f, ResourceGlowColor * (.35f * productionAlpha));
@@ -983,8 +1060,30 @@ public partial class MapScreen
     /// <summary>
     /// Применяет полученное состояние: запоминает, где стоят кампы и исследователи.
     /// </summary>
-    public void ApplySnapshot(GameSnapshot snapshot)
+    public void ApplySnapshot(GameSnapshot snapshot, BoardState? board)
     {
+        if (board != null && board != _board)
+        {
+            ResetPointerInput();
+            _zoom = 1f;
+            _pan = Vector2.Zero;
+            _board = board;
+            _tribeCounterPlayerCount = null;
+            RebuildBoardMesh();
+        }
+
+        if (snapshot.Exploration is { } exploration)
+        {
+            bool desertChanged = false;
+            foreach (var hex in _board.Hexes.Values)
+            {
+                bool isDesertified = exploration.Deserts.Contains(hex.Coords);
+                if (hex.IsDesertified == isDesertified) continue;
+                hex.IsDesertified = isDesertified;
+                desertChanged = true;
+            }
+            if (desertChanged) RebuildDesertMesh();
+        }
         ApplyResourceProductionSnapshot(snapshot);
         if (_snapshot?.GameCode != snapshot.GameCode)
         {
@@ -992,7 +1091,6 @@ public partial class MapScreen
             _collectedTribeNodes.Clear();
             if (_snapshot is not null)
             {
-                _collectedExplorationPaths.Clear();
                 _explorerAnimations.Clear();
             }
             _tribeCounterPlayerCount = null;
@@ -1220,16 +1318,45 @@ public partial class MapScreen
 
     private void DrawSetupInstructions()
     {
-        var you = _snapshot?.You;
-        var bounds = new Rectangle(788, 950, 660, 110);
-        Art("dock", bounds);
-        var text = CanPlaceInitialCamp
-            ? $"Выберите стартовый узел · Лагеря {you?.Camps.Count ?? 0}/3"
-            : $"Ожидайте ход игрока {_snapshot?.CurrentPlayer?.DisplayName ?? "…"}";
+        var game = _snapshot!;
+        var setup = game.Setup;
+        bool rolling = game.Phase == TurnPhase.SetupRoll;
+        var title = rolling ? "Определение очереди" : "Расстановка лагерей";
+        var text = rolling
+            ? CanRollSetupDice ? "Бросьте кубики для определения очереди" : "Ожидаем броски игроков"
+            : game.IsMyTurn
+                ? $"Выберите стартовый узел · Лагеря {game.You?.Camps.Count ?? 0}/{GameConstants.InitialCampsCount}"
+                : $"Ожидайте ход игрока {game.CurrentPlayer?.DisplayName ?? "…"}";
+
         const int inset = 80;
-        int textWidth = bounds.Width - 2 * inset;
-        CenteredLabel("Расстановка лагерей", new Rectangle(bounds.X + inset, bounds.Y + 22, textWidth, 34), 30);
-        CenteredLabel(text, new Rectangle(bounds.X + inset, bounds.Y + 57, textWidth, 30), 22, new Color(221, 207, 180));
+        const int panelWidth = 740;
+        const int textWidth = panelWidth - 2 * inset;
+        const int lineHeight = 28;
+        var details = new List<string>();
+        if (setup is not null)
+        {
+            var entries = rolling
+                ? game.Players.Select(player =>
+                    $"{player.DisplayName}: {(setup.Rolls.TryGetValue(player.Id, out int roll) ? roll.ToString() : "…")}" +
+                    (setup.PlayersToRoll.Contains(player.Id) && setup.Rolls.ContainsKey(player.Id) ? " (переброс)" : ""))
+                : setup.Order.Select((id, index) =>
+                {
+                    var name = game.Players.FirstOrDefault(player => player.Id == id)?.DisplayName ?? "…";
+                    return setup.Rolls.TryGetValue(id, out int roll)
+                        ? $"{index + 1}. {name} ({roll})"
+                        : $"{index + 1}. {name}";
+                });
+            details = WrapText(string.Join("  ·  ", entries), textWidth, _numberFontSystem.GetFont(22 * 1.18f));
+        }
+
+        int height = 110 + details.Count * lineHeight;
+        var bounds = new Rectangle(708, 1060 - height, panelWidth, height);
+        Art("dock", bounds);
+        var muted = new Color(221, 207, 180);
+        CenteredLabel(title, new Rectangle(bounds.X + inset, bounds.Y + 22, textWidth, 34), 30);
+        CenteredLabel(text, new Rectangle(bounds.X + inset, bounds.Y + 57, textWidth, 30), 22, muted);
+        for (int i = 0; i < details.Count; i++)
+            CenteredLabel(details[i], new Rectangle(bounds.X + inset, bounds.Y + 88 + i * lineHeight, textWidth, lineHeight), 22, muted);
     }
 
     private static List<string> WrapText(string text, float maxWidth, SpriteFontBase font)

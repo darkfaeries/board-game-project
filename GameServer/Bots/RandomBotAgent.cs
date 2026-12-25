@@ -175,6 +175,8 @@ public sealed class RandomBotAgent(Guid playerId, Random? random = null, bool us
         {
             if (route != null)
                 Emit("ExplorerMoved", new { Id = PlayerId, Route = route });
+            else
+                Emit("ExplorationChanged", PlayerId);
 
             var next = state.PendingDecisions.FirstOrDefault(d => d.PlayerId == PlayerId);
             if (next != null)
@@ -228,8 +230,7 @@ public sealed class RandomBotAgent(Guid playerId, Random? random = null, bool us
         {
             var source = state.GetPlayer(trade.SourcePlayerId);
 
-            var valid = trade.OfferedResources.Count > 0 && trade.RequestedResources.Count > 0 &&
-                trade.OfferedResources.Values.All(n => n > 0) && trade.RequestedResources.Values.All(n => n > 0);
+            var valid = TradeDecision.HasValidResources(trade.OfferedResources, trade.RequestedResources);
 
             var validAccept = valid && source != null &&
                 player.Resources.CanAfford(trade.RequestedResources) && source.Resources.CanAfford(trade.OfferedResources);
@@ -249,9 +250,22 @@ public sealed class RandomBotAgent(Guid playerId, Random? random = null, bool us
             return Done();
         }
 
+        if (state.Status == GameStatus.Setup && state.Phase == TurnPhase.SetupRoll)
+        {
+            if (!state.PlayersToRollSetupDice.Contains(PlayerId))
+                return null;
+
+            Add("RollSetupDice", new { }, () =>
+            {
+                var result = game.RollSetupDice(session, PlayerId);
+                Emit("SetupDiceRolled", result);
+            });
+            return Done();
+        }
+
         if (state.CurrentPlayerId != PlayerId)
             return null;
-        if (state.Status == GameStatus.Setup)
+        if (state.Status == GameStatus.Setup && state.Phase == TurnPhase.SetupPlacement)
         {
             foreach (var node in state.Board.Nodes.Values.Where(n => n.IsStartSpace && !state.Board.IsOccupied(n.Coords)))
                 Add("InitialPlacement", new {

@@ -10,3 +10,4 @@
 **/logs/
 **/.env*
 **/appsettings.Development.json
+**/sixlabors.lic

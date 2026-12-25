@@ -15,7 +15,7 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
     public string Code { get; } = Guid.NewGuid().ToString("N")[..6].ToUpper();
     public string Name
     {
-        get => gameState.Name ?? Code;
+        get => gameState.Name ?? "";
         set => gameState.Name = value;
     }
     internal bool IsRemoved { get; private set; }
@@ -195,6 +195,7 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
 
         gameState.SetupPlayerOrder = Array.Empty<Guid>();
         gameState.SetupRolls.Clear();
+        gameState.LatestSetupRolls.Clear();
         gameState.SetupRollGroups = new List<List<Guid>>
         {
             gameState.Players.Select(player => player.Id).ToList()

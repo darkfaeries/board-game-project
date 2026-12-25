@@ -30,7 +30,9 @@ public partial class MapScreen
 
         _spriteBatch.Draw(_pixel, DesignArea, Color.Black * .42f);
         Art("action-dialog-frame", panel);
-        CenteredLabel("Предложение обмена", new Rectangle(panel.X + 64, 279, panel.Width - 128, 51), 46);
+        string title = trade.Request.Count == 0 ? "Подарок" :
+            trade.Offer.Count == 0 ? "Просьба о ресурсах" : "Предложение обмена";
+        CenteredLabel(title, new Rectangle(panel.X + 64, 279, panel.Width - 128, 51), 46);
         _spriteBatch.Draw(_pixel, new Rectangle(panel.Center.X - 100, 336, 200, 2), TradeGold * .65f);
 
         var source = _snapshot.Players.FirstOrDefault(p => p.Id == trade.SourcePlayerId);
@@ -52,7 +54,7 @@ public partial class MapScreen
 
         bool canAfford = CanAcceptTrade(trade);
         if (!canAfford)
-            CenteredLabel("Не хватает ресурсов для обмена", new Rectangle(391, 672, 702, 37), 23,
+            CenteredLabel("Не хватает ресурсов", new Rectangle(391, 672, 702, 37), 23,
                 new Color(244, 157, 138));
 
         DrawTradeControl(canAfford && !Busy ? "barter-gold" : "barter-stone",

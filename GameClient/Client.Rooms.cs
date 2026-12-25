@@ -1,4 +1,5 @@
 using GameDomain.Friendship;
+using System.Globalization;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
@@ -29,8 +30,8 @@ public partial class Client
     private bool _roomBusy;
     private bool _ownsRoom;
     private bool _useModelBot;
-    private bool _privateDraft;
     private MapChoice _mapDraft;
+    private string _mapSeedDraft = "";
     private string _roomMessage = "";
     private bool _roomMessageError;
     private string _roomNameDraft = "";
@@ -44,7 +45,8 @@ public partial class Client
         LoadRoomArt();
         _roomCanvas = new RenderTarget2D(GraphicsDevice, RoomDesign.Width, RoomDesign.Height);
         _roomBatch = new SpriteBatch(GraphicsDevice);
-        _roomDesktop = new Desktop { BoundsFetcher = () => RoomDesign };
+        _roomDesktop = new Desktop { BoundsFetcher = () => RoomDesign, HasExternalTextInput = true };
+        Window.TextInput += OnRoomTextInput;
         MyraEnvironment.MouseInfoGetter = () =>
         {
             var mouse = MyraEnvironment.DefaultMouseInfoGetter();
@@ -71,6 +73,12 @@ public partial class Client
                 _menuUpdates.Enqueue(SubmitAccountForm);
         };
         OpenRoomPage(RoomPage.Home);
+    }
+
+    private void OnRoomTextInput(object? sender, TextInputEventArgs args)
+    {
+        if (IsActive && _appState == AppState.MainMenu && !_roomBusy && !char.IsControl(args.Character))
+            _roomDesktop.OnChar(args.Character);
     }
 
     private void DrawRoomUi()
@@ -243,15 +251,14 @@ public partial class Client
     private void OpenCreate()
     {
         _createReturnPage = _roomPage;
-        _privateDraft = false;
         _mapDraft = MapChoice.Standard;
+        _mapSeedDraft = "";
         _roomNameDraft = "";
         OpenRoomPage(RoomPage.Create);
     }
 
     private void OpenSettings()
     {
-        _privateDraft = false;
         _roomNameDraft = _localRoomName;
         OpenRoomPage(RoomPage.Settings);
     }
@@ -270,31 +277,73 @@ public partial class Client
 
     private async Task EnterRoomAsync(string? code, bool create)
     {
-        if (_roomBusy || _isConnected || (create && (_privateDraft || _mapDraft != MapChoice.Standard))) return;
+        if (_roomBusy || _isConnected) return;
         _roomsRequest?.Cancel();
         _roomsRequest = null;
-        string localName = create ? _roomNameDraft.Trim() : "";
+        string name = create ? _roomNameDraft.Trim() : "";
+        if (!ValidateRoomName(name)) return;
+
+        int? seed = null;
+        if (create && _mapDraft == MapChoice.Random && !string.IsNullOrWhiteSpace(_mapSeedDraft))
+        {
+            if (!int.TryParse(_mapSeedDraft, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedSeed))
+            {
+                SetRoomMessage("Введите seed от −2147483648 до 2147483647.", true);
+                return;
+            }
+            seed = parsedSeed;
+        }
+
+        bool nameSaved = false;
         await RunRoomRequest(create ? "Создаём комнату…" : "Подключаемся…", async () =>
         {
             var auth = await _networkClient.AuthenticateGuestAsync(_playerName);
             if (!auth.Ok) return auth.Error ?? "Не удалось войти в игру.";
             if (create)
             {
-                var created = await _networkClient.CreateSessionAsync();
+                var created = await _networkClient.CreateSessionAsync(_mapDraft switch
+                {
+                    MapChoice.Random => MapType.BySeed,
+                    MapChoice.Earth => MapType.Earth,
+                    _ => MapType.Classic
+                }, seed);
                 if (!created.Ok) return created.Error ?? "Не удалось создать комнату.";
                 code = _networkClient.GameCode;
             }
             if (string.IsNullOrEmpty(code)) return "Сервер не вернул код комнаты.";
             var joined = await _networkClient.ConnectAsync(code, _playerName);
-            return joined.IsSuccess ? null : joined.Error ?? "Не удалось подключиться к комнате.";
+            if (!joined.IsSuccess) return joined.Error ?? "Не удалось подключиться к комнате.";
+            nameSaved = name.Length == 0 || await _networkClient.SetRoomNameAsync(name);
+            return null;
         }, () =>
         {
             _isConnected = true;
             _ownsRoom = create;
             _useModelBot = true;
-            _localRoomName = localName;
+            _localRoomName = nameSaved ? name : "";
             _snapshotDirty = true;
             _lobbyInvites.Clear();
+            OpenRoomPage(RoomPage.Lobby);
+            if (!nameSaved) SetRoomMessage("Не удалось сохранить название комнаты.", true);
+        });
+    }
+
+    private bool ValidateRoomName(string name)
+    {
+        if (name.Length <= GameConstants.MaxRoomNameLength) return true;
+        SetRoomMessage($"Максимальная длина названия — {GameConstants.MaxRoomNameLength} символов.", true);
+        return false;
+    }
+
+    private Task SaveRoomNameAsync()
+    {
+        string name = _roomNameDraft.Trim();
+        if (!ValidateRoomName(name)) return Task.CompletedTask;
+        return RunRoomRequest("Сохраняем название…", async () =>
+            await _networkClient.SetRoomNameAsync(name) ? null : "Не удалось сохранить название комнаты.", () =>
+        {
+            _localRoomName = name;
+            _snapshotDirty = true;
             OpenRoomPage(RoomPage.Lobby);
         });
     }
@@ -382,6 +431,11 @@ public partial class Client
     {
         bool changed = !_roomPlayers.Select(p => (p.Id, p.Name, p.Color))
             .SequenceEqual(snapshot.Players.Select(p => (p.Id, p.Name, p.Color)));
+        if (snapshot.RoomName is { } name && name != _localRoomName)
+        {
+            _localRoomName = name;
+            changed = true;
+        }
         _roomPlayers = snapshot.Players;
         if (changed && _appState == AppState.MainMenu && _roomPage == RoomPage.Lobby)
             BuildRoomPage();
@@ -504,4 +558,7 @@ public partial class Client
     
 }
 
-public sealed record RoomListing(string Code, int Players);
+public sealed record RoomListing(string Code, int Players, string? Name)
+{
+    public string DisplayName => string.IsNullOrWhiteSpace(Name) || Name == Code ? $"Комната {Code}" : Name;
+}

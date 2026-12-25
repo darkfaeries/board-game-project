@@ -135,6 +135,9 @@ public class PlayerService : IPlayerService
             return false;
         }
 
+        if (sourcePlayerId == targetPlayerId || !TradeDecision.HasValidResources(offeredResources, requestedResources))
+            return false;
+
         if (!sourcePlayer.Resources.CanAfford(offeredResources))
         {
             _logger.LogWarning($"Source player {sourcePlayerId} cannot afford the offered resources.");
@@ -147,11 +150,15 @@ public class PlayerService : IPlayerService
             return false;
         }
 
-        SpendResources(session, sourcePlayerId, offeredResources);
-        AddResources(session, sourcePlayerId, requestedResources);
+        if (offeredResources.Count > 0)
+            SpendResources(session, sourcePlayerId, offeredResources);
+        if (requestedResources.Count > 0)
+            SpendResources(session, targetPlayerId, requestedResources);
 
-        SpendResources(session, targetPlayerId, requestedResources);
-        AddResources(session, targetPlayerId, offeredResources);
+        if (requestedResources.Count > 0)
+            AddResources(session, sourcePlayerId, requestedResources);
+        if (offeredResources.Count > 0)
+            AddResources(session, targetPlayerId, offeredResources);
 
         session.MatchTracker.ForPlayer(sourcePlayerId).RecordTradeCompleted();
         session.MatchTracker.ForPlayer(targetPlayerId).RecordTradeCompleted();

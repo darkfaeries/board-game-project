@@ -67,7 +67,7 @@ namespace GameClient
 
         public Client(GameClient? networkClient = null, bool startWindowed = false, int? windowNumber = null)
         {
-            _graphics = new GraphicsDeviceManager(this);
+            _graphics = new GraphicsDeviceManager(this) { GraphicsProfile = GraphicsProfile.HiDef };
             var displayMode = GraphicsAdapter.DefaultAdapter.CurrentDisplayMode;
             // F11/Alt+Enter returns to a usable window instead of opening a
             // 1920x1080 window that may not fit on the current monitor.
@@ -90,6 +90,7 @@ namespace GameClient
             // Укажите URL вашего SignalR хаба
             _networkClient = networkClient ?? new GameClient("http://localhost:5285", NullLogger<GameClient>.Instance);
 
+            _networkClient.RoomNameChanged += () => _snapshotDirty = true;
             _networkClient.PlayerCountChanged += _ => _snapshotDirty = true;
             _networkClient.PlayerReconnected += _ => _snapshotDirty = true;
             _networkClient.RoomConnectionChanged += (state, error) => _menuUpdates.Enqueue(() =>
@@ -133,6 +134,7 @@ namespace GameClient
                 _pendingTrade = new PendingTradeState(null);
                 _snapshotDirty = true;
             };
+            _networkClient.SetupDiceRolled += () => _snapshotDirty = true;
             _networkClient.InitialPlacementSubmitted += value =>
             {
                 _currentPlayer = new CurrentPlayerState(value.NextPlayerId);
@@ -157,6 +159,7 @@ namespace GameClient
                 _snapshotDirty = true;
             };
             _networkClient.ExplorerCreated += _ => _snapshotDirty = true;
+            _networkClient.ExplorationChanged += () => _snapshotDirty = true;
             _networkClient.ExplorerMoved += value =>
             {
                 _explorerMoves.Enqueue((_networkClient.GameCode, value));
@@ -237,6 +240,8 @@ namespace GameClient
             _mapScreen.LoadContent();
             Deactivated += (_, _) => _mapScreen.ResetPointerInput();
 
+            _mapScreen.SetupRollRequested += () => _ = RunMapActionAsync(
+                _networkClient.RollSetupDiceAsync, "Не удалось бросить кубики для расстановки");
             _mapScreen.RollRequested += () => _ = RollAsync();
             _mapScreen.EndTurnRequested += () => _ = EndTurnAsync();
             _mapScreen.InitialPlacementRequested += coords => _ = RunMapActionAsync(
@@ -249,6 +254,8 @@ namespace GameClient
                 () => _networkClient.MoveExplorerAsync(route), "Не удалось переместить исследователя", checkWinner: true);
             _mapScreen.ProgressRequested += progressType => _ = RunMapActionAsync(
                 () => _networkClient.AdvanceProgressAsync(progressType), "Не удалось повысить параметр", checkWinner: true);
+            _mapScreen.ExplorationRequested += (choice, value) => _ = RunMapActionAsync(
+                () => _networkClient.ResolveExplorationAsync(choice, value), "Не удалось применить жетон", checkWinner: true);
             _mapScreen.DiscardResourcesRequested += resources => _ = RunMapActionAsync(
                 () => _networkClient.DiscardResourcesDecisionAsync(resources),
                 "Не удалось сбросить ресурсы");
@@ -264,6 +271,7 @@ namespace GameClient
 
         protected override void UnloadContent()
         {
+            Window.TextInput -= OnRoomTextInput;
             _mapScreen?.UnloadContent();
             base.UnloadContent();
         }
@@ -424,7 +432,7 @@ namespace GameClient
                 _pendingSnapshot = null;
                 if (snapshot.GameCode == _networkClient.GameCode && _isConnected)
                 {
-                    _mapScreen.ApplySnapshot(snapshot);
+                    _mapScreen.ApplySnapshot(snapshot, _networkClient.DisplayBoard);
                     UpdateRoomRoster(snapshot);
                 }
             }
@@ -462,6 +470,12 @@ namespace GameClient
                 snapshot.CurrentPlayerId = _currentPlayer.Id;
                 snapshot.Status = _gameStatus.Status;
                 snapshot.Phase = _phaseState.Phase;
+                if (snapshot.Setup is { } setup)
+                {
+                    snapshot.Status = GameStatus.Setup;
+                    snapshot.Phase = setup.Phase;
+                    snapshot.CurrentPlayerId = setup.CurrentPlayerId;
+                }
                 snapshot.RollUsed = _phaseState.RollUsed;
                 snapshot.LastRoll = _phaseState.LastRoll;
                 snapshot.WinnerPlayerId ??= _winner.PlayerId;

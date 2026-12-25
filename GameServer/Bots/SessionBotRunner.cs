@@ -204,6 +204,9 @@ internal sealed class SessionBotRunner : IAsyncDisposable
             if (state.GetPlayer(playerId) == null ||
                 state.Status is not (GameStatus.Setup or GameStatus.Playing)) return false;
 
+            if (state.Status == GameStatus.Setup && state.Phase == TurnPhase.SetupRoll)
+                return state.PlayersToRollSetupDice.Contains(playerId);
+
             if (state.PendingDecisions.Any(d =>
                 d is DiscardResourcesDecision && d.PlayerId == playerId ||
                 d is TradeDecision trade && trade.TargetPlayerId == playerId)) return true;

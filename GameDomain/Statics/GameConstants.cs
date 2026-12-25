@@ -2,6 +2,7 @@
 public static class GameConstants
 {
     public const int MaxPlayers = 4;
+    public const int MaxRoomNameLength = 48;
     public const int MinPlayers = 3;
     public const int InitialCampsCount = 3;
     public const int VictoryPointsToWin = 10;

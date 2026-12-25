@@ -5,7 +5,9 @@ COPY GameServer/GameServer.csproj GameServer/
 RUN dotnet restore GameServer/GameServer.csproj
 COPY GameDomain/ GameDomain/
 COPY GameServer/ GameServer/
-RUN dotnet publish GameServer/GameServer.csproj -c Release --no-restore -o /out /p:UseAppHost=false
+RUN --mount=type=secret,id=sixlabors_license,required=true \
+    dotnet publish GameServer/GameServer.csproj -c Release --no-restore -o /out /p:UseAppHost=false \
+    /p:SixLaborsLicenseFile=/run/secrets/sixlabors_license
 
 FROM mcr.microsoft.com/dotnet/aspnet:8.0-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends curl \

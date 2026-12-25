@@ -158,7 +158,7 @@ public partial class Client
         {
             var room = rooms[_roomListPage * RoomRowsPerPage + i];
             int y = 321 + i * 81;
-            RoomText(root, $"Комната {room.Code}", new Rectangle(322, y, 415, 73), 36, false);
+            RoomText(root, room.DisplayName, new Rectangle(322, y, 415, 73), 36, false);
             RoomText(root, "Открытая", new Rectangle(753, y, 232, 73), 31);
             RoomText(root, $"{room.Players}/{GameConstants.MaxPlayers}", new Rectangle(994, y, 137, 73), 32);
             RoomButton(root, new Rectangle(1144, y + 6, 217, 62),
@@ -334,12 +334,11 @@ public partial class Client
         RoomFrame(root, new Rectangle(264, 54, 1144, 842), create ? "Создать комнату" : "Настройки комнаты");
         RoomText(root, "Название комнаты", new Rectangle(343, 153, 980, 48), 35, false);
         var name = RoomInput(root, new TextBox(), new Rectangle(343, 203, 986, 64),
-            _roomNameDraft, "Название видно в вашем окне", !_roomBusy);
+            _roomNameDraft, "Название комнаты", !_roomBusy);
         name.TextChanged += (_, e) => _roomNameDraft = e.NewValue;
-        int accessY = create ? 570 : 308;
         if (create)
         {
-            RoomText(root, "Тип карты", new Rectangle(343, 281, 986, 43), 35, false);
+            RoomText(root, "Тип карты", new Rectangle(343, 281, 330, 43), 35, false);
             for (int i = 0; i < RoomMaps.Length; i++)
             {
                 var (type, title, preview) = RoomMaps[i];
@@ -354,42 +353,24 @@ public partial class Client
                     BuildRoomPage();
                 });
             }
+
+            if (_mapDraft == MapChoice.Random)
+            {
+                RoomText(root, "Seed", new Rectangle(343, 582, 90, 48), 31, false);
+                var seed = RoomInput(root, new TextBox(), new Rectangle(443, 582, 886, 48),
+                    _mapSeedDraft, "Пусто — случайный seed", !_roomBusy);
+                seed.TextChanged += (_, e) => _mapSeedDraft = e.NewValue;
+            }
         }
 
-        RoomText(root, "Доступ", new Rectangle(343, accessY, 986, 40), 35, false);
-        RoomAccessChoice(root, new Rectangle(343, accessY + 45, 476, 59), "Открытая", false);
-        RoomAccessChoice(root, new Rectangle(851, accessY + 45, 478, 59), "Приватная", true);
-        if (_privateDraft)
-            RoomInput(root, new TextBox { PasswordField = true }, new Rectangle(343, accessY + 114, 986, 50),
-                "", "Пароль будет доступен после обновления сервера", false);
-
-        string hint = _privateDraft ? "Сервер пока поддерживает только открытые комнаты." :
-            create && _mapDraft != MapChoice.Standard ? "Сервер пока запускает только стандартную карту." :
-            "Название комнаты видно только в вашем окне.";
-        RoomNotice(root, new Rectangle(343, _privateDraft && create ? 733 : 707, 986, 43), hint);
-        bool canSave = !_roomBusy && !_privateDraft && (!create || _mapDraft == MapChoice.Standard);
+        RoomNotice(root, new Rectangle(343, 707, 986, 43));
         RoomButton(root, new Rectangle(340, 784, 433, 77), "Отмена", RoomBack, !_roomBusy);
         RoomButton(root, new Rectangle(871, 784, 461, 77), create ? "Создать комнату" : "Сохранить",
             () =>
             {
                 if (create) _ = EnterRoomAsync(null, create: true);
-                else
-                {
-                    _localRoomName = _roomNameDraft.Trim();
-                    OpenRoomPage(RoomPage.Lobby);
-                }
-            }, canSave, true);
-    }
-
-    private void RoomAccessChoice(Panel root, Rectangle bounds, string title, bool isPrivate)
-    {
-        var card = RoomCard(_privateDraft == isPrivate);
-        RoomText(card, title, new Rectangle(0, 0, bounds.Width, bounds.Height), 34);
-        RoomChoice(root, card, bounds, () =>
-        {
-            _privateDraft = isPrivate;
-            BuildRoomPage();
-        });
+                else _ = SaveRoomNameAsync();
+            }, !_roomBusy, true);
     }
 
     private void RoomChoice(Panel root, Panel card, Rectangle bounds, Action action)
