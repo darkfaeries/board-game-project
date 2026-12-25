@@ -253,9 +253,10 @@ public partial class MapScreen
             var (portrait, tribe) = Identity(player.Color);
             if (highlight) DrawActivePlayerHighlight(card, portraitBounds, portrait, activePlayerIntensity);
             Art(portrait, portraitBounds);
-            Label(tribe + "\nплемя", new Rectangle(x + 110, 26, 118, 50), 20,
+            CenteredLabel($"{tribe} племя", new Rectangle(x + 96, 38, 144, 24), 19,
                 highlight ? Color.Lerp(Ivory, ActivePlayerText, activePlayerIntensity) : null);
-            Label(Score(player.VictoryPoints), new Rectangle(x + 172, 62, 80, 27), 20);
+            CenteredLabel(Score(player.VictoryPoints), new Rectangle(x + 96, 64, 144, 22), 18,
+                new Color(238, 198, 122));
             if (card.Contains(mouse))
             {
                 hoveredPlayer = player;
