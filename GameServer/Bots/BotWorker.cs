@@ -8,6 +8,7 @@ internal sealed class BotWorker(
     IGameStore store,
     IServiceScopeFactory scopes,
     IHubContext<GameHub> hub,
+    IModelBotPolicy policy,
     ILoggerFactory loggers
 ) : BackgroundService
 {
@@ -19,6 +20,7 @@ internal sealed class BotWorker(
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
+                registry.Prune(store);
                 var sessions = registry.Sessions.ToDictionary();
                 foreach (var (code, runner) in runners.ToArray())
                 {
@@ -27,6 +29,9 @@ internal sealed class BotWorker(
                         !ReferenceEquals(agents, runner.Agents) ||
                         !runner.IsSessionActive())
                     {
+                        // A winning step can still be returning from MCP or publishing to SignalR.
+                        if (!runner.Completion.IsCompleted && runner.HasCommittedVictory())
+                            continue;
                         runners.Remove(code);
                         await runner.DisposeAsync();
                     }
@@ -40,13 +45,13 @@ internal sealed class BotWorker(
                     var session = store.GetSession(code);
                     if (session == null)
                     {
-                        registry.Forget(code);
                         continue;
                     }
 
                     lock (session.Gate)
                     {
-                        if (session.GetGameState().Status == GameStatus.Finished || agents.IsEmpty)
+                        if (session.GetGameState().Status == GameStatus.Finished || agents.IsEmpty ||
+                            !session.HasHumanPlayers)
                             continue;
                     }
 
@@ -59,6 +64,7 @@ internal sealed class BotWorker(
                             store,
                             scopes,
                             hub,
+                            policy,
                             loggers.CreateLogger<SessionBotRunner>(),
                             stoppingToken));
                     }

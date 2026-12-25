@@ -442,7 +442,7 @@ namespace GameClient
                 snapshot.Phase = _phaseState.Phase;
                 snapshot.RollUsed = _phaseState.RollUsed;
                 snapshot.LastRoll = _phaseState.LastRoll;
-                snapshot.WinnerPlayerId = _winner.PlayerId;
+                snapshot.WinnerPlayerId ??= _winner.PlayerId;
                 snapshot.PendingTrade = _pendingTrade.Trade;
                 foreach (var player in snapshot.Players)
                     player.DiscardResourcesRequired = _pendingDiscards.Counts.TryGetValue(player.Id, out int required)

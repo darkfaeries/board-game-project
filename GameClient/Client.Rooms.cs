@@ -27,6 +27,7 @@ public partial class Client
     // The current server only offers open rooms with the standard map.
     private bool _roomBusy;
     private bool _ownsRoom;
+    private bool _useModelBot;
     private bool _privateDraft;
     private MapChoice _mapDraft;
     private string _roomMessage = "";
@@ -246,19 +247,20 @@ public partial class Client
         {
             _isConnected = true;
             _ownsRoom = create;
+            _useModelBot = true;
             _localRoomName = localName;
             _snapshotDirty = true;
             OpenRoomPage(RoomPage.Lobby);
         });
     }
 
-    private Task AddRoomBotAsync()
+    private Task AddRoomBotAsync(bool useModel = false)
     {
         if (!_ownsRoom || _gameStarted || _networkClient.PlayerCount >= GameConstants.MaxPlayers)
             return Task.CompletedTask;
         return RunRoomRequest("Добавляем бота…", async () =>
         {
-            var result = await _networkClient.AddBotAsync();
+            var result = await _networkClient.AddBotAsync(useModel);
             return result.Ok ? null : result.Error ?? "Не удалось добавить бота.";
         }, () => _snapshotDirty = true);
     }
