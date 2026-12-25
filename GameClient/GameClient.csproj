@@ -29,6 +29,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="assets\counters\*.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </None>
     <None Update="assets\painted\*"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Update="assets\rooms\*.png"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Update="assets\arial.ttf">
@@ -52,8 +56,14 @@
     <None Update="assets\window.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
-    <None Update="assets\tiles\*.jpg">
+    <None Update="assets\tiles\*.png;assets\tiles\*.jpg">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <!-- Normalize existing lowercase Git entries for case-sensitive publish targets. -->
+      <TargetPath Condition="'%(Filename)' == 'mountains'">assets/tiles/Mountains.png</TargetPath>
+      <TargetPath Condition="'%(Filename)' == 'hills'">assets/tiles/Hills.png</TargetPath>
+      <TargetPath Condition="'%(Filename)' == 'plains'">assets/tiles/Plains.png</TargetPath>
+      <TargetPath Condition="'%(Filename)' == 'forest'">assets/tiles/Forest.png</TargetPath>
     </None>
   </ItemGroup>
 

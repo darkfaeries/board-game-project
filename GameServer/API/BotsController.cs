@@ -24,8 +24,10 @@ public class BotsController : ControllerBase
     }
 
     [HttpPost]
-    public async Task<IActionResult> Add(string code)
+    public async Task<IActionResult> Add(string code, [FromQuery] string kind = "random")
     {
+        if (kind is not ("random" or "ai"))
+            return BadRequest(new { error = "Unknown bot type." });
         var session = _store.GetSession(code);
         if (session == null)
             return NotFound();
@@ -37,12 +39,12 @@ public class BotsController : ControllerBase
         lock (session.Gate)
         {
             if (!Guid.TryParse(claim, out var userId) ||
-                session.GetGameState().GetPlayer(userId) == null)
+                !session.IsParticipatingOwner(userId))
                 return Forbid();
 
             try
             {
-                bot = _bots.Add(session);
+                bot = _bots.Add(session, useModel: kind == "ai");
             }
             catch (InvalidOperationException ex)
             {

@@ -90,7 +90,7 @@ public partial class MapScreen
         }
     }
 
-    private void Label(string text, Rectangle box, int fontSize)
+    private void Label(string text, Rectangle box, int fontSize, Color? color = null)
     {
         if (string.IsNullOrEmpty(text)) return;
         var font = _numberFontSystem.GetFont(fontSize * 1.18f);
@@ -98,7 +98,7 @@ public partial class MapScreen
         float scale = Math.Min(1, Math.Min(box.Width / size.X, box.Height / size.Y));
         var pos = new Vector2(box.X,
             box.Y + (box.Height - size.Y * scale) / 2);
-        _spriteBatch.DrawString(font, text, pos, Ivory, scale: new Vector2(scale));
+        _spriteBatch.DrawString(font, text, pos, color ?? Ivory, scale: new Vector2(scale));
     }
 
     private void CenteredLabel(string text, Rectangle box, int size, Color? color = null, bool wrap = false)
@@ -184,15 +184,23 @@ public partial class MapScreen
         Label(game.TurnNumber is int n ? $"Ход {n}" : PhaseName(game.Phase), new Rectangle(306, 39, 125, 43), 30);
         PlayerSnapshot? hoveredPlayer = null;
         int hoveredCardCenter = 0;
+        float activePlayerIntensity = ActivePlayerIntensity;
         for (int i = 0; i < game.Players.Count; i++)
         {
             var player = game.Players[i];
             int x = 500 + i * 290;
             var card = new Rectangle(x, 12, 280, 96);
+            var portraitBounds = new Rectangle(x + 10, 19, 80, 80);
+            bool isCurrentPlayer = player.Id == _snapshot.CurrentPlayerId;
+            bool highlight = isCurrentPlayer && !IsGameOver &&
+                             game.Status is GameStatus.Setup or GameStatus.Playing;
+            if (highlight) DrawActivePlayerOuterGlow(card, activePlayerIntensity);
             Art("dock", card);
             var (portrait, tribe) = Identity(player.Color);
-            Art(portrait, new Rectangle(x + 10, 19, 80, 80));
-            Label(tribe + "\nплемя", new Rectangle(x + 110, 26, 118, 50), 20);
+            if (highlight) DrawActivePlayerHighlight(card, portraitBounds, portrait, activePlayerIntensity);
+            Art(portrait, portraitBounds);
+            Label(tribe + "\nплемя", new Rectangle(x + 110, 26, 118, 50), 20,
+                highlight ? Color.Lerp(Ivory, ActivePlayerText, activePlayerIntensity) : null);
             Label(Score(player.VictoryPoints), new Rectangle(x + 172, 62, 80, 27), 20);
             if (card.Contains(mouse))
             {
@@ -228,6 +236,7 @@ public partial class MapScreen
         if (new Rectangle(22, 18, 450, 88).Contains(mouse))
             CenteredLabel($"{game.You?.DisplayName} · Код игры {game.GameCode}", new Rectangle(28, 102, 450, 38), 23);
         if (hoveredPlayer != null) DrawPlayerDetails(hoveredPlayer, hoveredCardCenter);
+        DrawProductionIcons();
         if (_tradeOpen && game.Phase == TurnPhase.Trade && game.IsMyTurn) DrawTradePanel();
         if (HasPendingDiscards)
         {
@@ -237,6 +246,7 @@ public partial class MapScreen
         if (HasIncomingTradeForMe) DrawIncomingTradePanel();
         DrawMessage();
         if (IsGameOver) DrawVictoryOverlay();
+        DrawResourceProductionTooltip();
         _spriteBatch.End();
     }
 
@@ -276,15 +286,10 @@ public partial class MapScreen
             var upgradeButton = new Rectangle(row.Right - 39, row.Y + 3, 37, 37);
             DrawTradeControl("barter-plus", upgradeButton, "", 0, canUpgrade, mouse);
         }
-        Art("dock", new Rectangle(28, 958, 740, 104));
+        Art("dock", ResourcePanelBounds);
         for (int i = 0; i < Resources.Length; i++)
         {
-            var (resource, icon) = Resources[i];
-            int x = 104 + i * 160;
-            Art(icon, new Rectangle(x, 981, 58, 58));
-            Label(me.Resource(resource).ToString(), new Rectangle(x + 76, 988, 68, 45), 36);
-            if (new Rectangle(x, 978, 140, 66).Contains(mouse))
-                CenteredLabel(ResourceName(resource), new Rectangle(x - 24, 928, 155, 32), 24);
+            DrawResourceHudItem(me, i, Resources[i].Icon);
         }
     }
 

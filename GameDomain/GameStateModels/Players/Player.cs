@@ -7,6 +7,7 @@ using System.Linq;
 public class Player
 {
     public Guid Id { get; }
+    public bool IsBot { get; init; }
     public string Name { get; }
     public PlayerColor Color { get; }
     public ResourceInventory Resources { get; set; } = new ResourceInventory();

@@ -62,19 +62,13 @@ partial class GameHub : Hub
         }
 
         var userId = GetUserIdFromContext();
-        var player = session.GetGameState().GetPlayer(userId);
-
-        if (player == null)
+        lock (session.Gate)
         {
-            _logger.LogWarning($"Player with user ID {userId} not found in session {code}.");
-            throw new HubException("Player not found.");
-        }
+            if (!session.IsParticipatingOwner(userId))
+                throw new HubException("Only the room owner can start the game.");
 
-        var result = _gameService.StartGame(session);
-        if (!result)
-        {
-            _logger.LogCritical($"Failed to start game in session {code}");
-            throw new HubException("Failed to start game");
+            if (!_gameService.StartGame(session))
+                throw new HubException("Failed to start game");
         }
 
         await Clients.Group(code).SendAsync("GameStarted", new
@@ -86,7 +80,9 @@ partial class GameHub : Hub
 
     public async Task<string> CreateSession()
     {
+        var ownerId = GetUserIdFromContext();
         var session = _store.CreateSession();
+        session.OwnerId = ownerId;
 
         await Groups.AddToGroupAsync(Context.ConnectionId, session.Code.ToString());
         return session.Code;
@@ -151,9 +147,10 @@ partial class GameHub : Hub
 
         lock (session.Gate)
         {
+            if (session.IsRemoved)
+                throw new HubException("Session not found.");
             if (session.GetGameState().Status != GameStatus.WaitingForPlayers)
                 throw new HubException("Игра уже началась.");
-
             var color = session.GivePlayerColor() ?? throw new HubException("No available colors for player");
             if (!session.JoinSession(new Player(userId, username, color)))
             {
@@ -178,41 +175,29 @@ partial class GameHub : Hub
         }
 
         var userId = GetUserIdFromContext();
-        var player = session.GetGameState().GetPlayer(userId);
-
-        if (player == null)
-        {
-            _logger.LogWarning($"Player with user ID {userId} not found in session {code}.");
-            throw new HubException("Player not found.");
-        }
-
-        var result = session.LeaveSession(player.Id);
-        if (!result)
-        {
-            _logger.LogCritical($"Failed to leave session: player {player.Name} doesn`t exist");
-            throw new HubException("Player doesn`t exist");
-        }
-
-        var returnColorResult = session.ReturnPlayerColor(player.Color);
-        if (!returnColorResult)
-        {
-            _logger.LogWarning($"Failed to return color {player.Color} for player {player.Name}");
-            throw new HubException("Failed to return player color");
-        }
+        var count = RemoveRoomMember(session, userId) ?? throw new HubException("Player not found.");
 
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, code);
-        await Clients.Group(code).SendAsync("PlayerCountChanged", session.GetPlayers().Count());
+        await Clients.Group(code).SendAsync("PlayerCountChanged", count);
+        return count;
+    }
 
-        if (session.GetPlayers().Count() == 0)
+    private int? RemoveRoomMember(GameSession session, Guid userId)
+    {
+        lock (session.Gate)
         {
-            if (!_store.RemoveSession(code))
+            var state = session.GetGameState();
+            var player = state.GetPlayer(userId);
+            if (session.IsRemoved || player == null || !session.LeaveSession(userId))
+                return null;
+            session.ReturnPlayerColor(player.Color);
+            if (!session.HasHumanPlayers)
             {
-                _logger.LogCritical($"Failed to delete session: session {code} doesn`t exist");
-                throw new HubException("Session doesn`t exist");
+                _store.RemoveSession(session.Code);
+                return 0;
             }
+            return state.Players.Count;
         }
-
-        return session.GetPlayers().Count();
     }
 
     public async Task RollPhase(string code, Guid playerId)
@@ -225,6 +210,7 @@ partial class GameHub : Hub
         }
 
         int diceRoll;
+        ResourceProduction? production = null;
         object? sevenRolled = null;
         lock (session.Gate)
         {
@@ -280,7 +266,7 @@ partial class GameHub : Hub
                 };
             }
             else
-                _playerService.DistributeHexResources(session, diceRoll);
+                production = _playerService.DistributeHexResources(session, diceRoll);
         }
 
         if (sevenRolled != null)
@@ -290,6 +276,7 @@ partial class GameHub : Hub
         {
             PlayerId = playerId,
             DiceRoll = diceRoll,
+            Production = production,
         });
     }
 
@@ -785,24 +772,10 @@ partial class GameHub : Hub
                     {
                         await Task.Delay(TimeSpan.FromSeconds(15), cts.Token);
 
-                        var returnColorResult = session.ReturnPlayerColor(player.Color);
-                        if (!returnColorResult)
-                        {
-                            _logger.LogWarning($"Failed to return color {player.Color} for player {player.Name}");
-                            throw new HubException("Failed to return player color");
-                        }
-
-                        session.LeaveSession(player.Id);
-                        await Clients.Group(code).SendAsync("PlayerCountChanged", session.GetPlayers().Count());
-
-                        if (session.GetPlayers().Count() == 0)
-                        {
-                            if (!_store.RemoveSession(code))
-                            {
-                                _logger.LogCritical($"Failed to delete session: session {code} doesn`t exist");
-                                throw new HubException("Session doesn`t exist");
-                            }
-                        }
+                        if (_connectionManager.IsOnline(userId.Value)) return;
+                        var count = RemoveRoomMember(session, player.Id);
+                        if (count == null) return;
+                        await Clients.Group(code).SendAsync("PlayerCountChanged", count.Value);
                         if (_connectionManager.IsUserGuest(userId.Value))
                         {
                             var guestUser = _userRepository.GetAll().FirstOrDefault(u => u.Id == userId);
@@ -869,10 +842,9 @@ partial class GameHub : Hub
 
     private Guid GetUserIdFromContext()
     {
-        //var userIdString = Context?.User?.FindFirstValue(JwtRegisteredClaimNames.Sub);
         var userIdString = Context?.User?.FindFirstValue(ClaimTypes.NameIdentifier)
                            ?? Context?.User?.FindFirstValue(JwtRegisteredClaimNames.Sub);
-        
+
         if (Guid.TryParse(userIdString, out var userId))
         {
             return userId;

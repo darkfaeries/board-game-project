@@ -25,6 +25,8 @@ public sealed class GameSnapshot
     public bool RollUsed { get; set; }
     public int? TurnNumber { get; set; }
     public int? LastRoll { get; set; }
+    // Transient event metadata, captured before the REST request, never used as game state.
+    public RollPhaseCompletedEvent[] Productions { get; set; } = [];
 
     public PlayerSnapshot? CurrentPlayer =>
         CurrentPlayerId is Guid id ? Players.FirstOrDefault(player => player.Id == id) : null;
@@ -101,10 +103,19 @@ public static class GameSnapshotParser
         };
 
         using var document = JsonDocument.Parse(json);
-        if (document.RootElement.ValueKind != JsonValueKind.Array)
+        var players = document.RootElement;
+        if (players.ValueKind == JsonValueKind.Object)
+        {
+            if (TryGetProperty(players, "winnerPlayerId", out var winner) &&
+                winner.ValueKind == JsonValueKind.String && winner.TryGetGuid(out var winnerId))
+                snapshot.WinnerPlayerId = winnerId;
+            if (!TryGetProperty(document.RootElement, "players", out players))
+                return snapshot;
+        }
+        if (players.ValueKind != JsonValueKind.Array)
             return snapshot;
 
-        foreach (var element in document.RootElement.EnumerateArray())
+        foreach (var element in players.EnumerateArray())
         {
             if (element.ValueKind == JsonValueKind.Object)
             {

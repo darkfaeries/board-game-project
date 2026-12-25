@@ -3,6 +3,20 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
+// Set before SDL creates its first window: prevent Windows DPI virtualization
+// from stretching a low-resolution framebuffer on high-DPI monitors.
+if (OperatingSystem.IsWindows())
+    Environment.SetEnvironmentVariable("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
+
+var renderTest = args.FirstOrDefault(arg => arg.StartsWith("--map-render-test=", StringComparison.Ordinal));
+if (renderTest is not null)
+{
+    using var test = new MapRenderComparison(renderTest["--map-render-test=".Length..],
+        !args.Contains("--map-render-quick", StringComparer.Ordinal));
+    test.Run();
+    return;
+}
+
 const string windowedArg = "--windowed";
 const string windowNumberArg = "--player-window=";
 bool windowed = args.Contains(windowedArg, StringComparer.Ordinal);

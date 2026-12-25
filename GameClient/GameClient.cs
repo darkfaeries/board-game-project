@@ -84,7 +84,7 @@ public class GameClient : IAsyncDisposable
     public Task<(bool Ok, string? Error)> StartGameAsync() =>
         InvokeGameMethodAsync("StartGame", false);
 
-    public async Task<(bool Ok, string? Error)> AddBotAsync()
+    public async Task<(bool Ok, string? Error)> AddBotAsync(bool useModel = false)
     {
         if (!_hasJoinedSession ||
             string.IsNullOrWhiteSpace(GameCode) ||
@@ -93,8 +93,9 @@ public class GameClient : IAsyncDisposable
 
         try
         {
+            var kind = useModel ? "?kind=ai" : "";
             using var request = new HttpRequestMessage(HttpMethod.Post,
-                $"{_baseUrl}/api/sessions/{Uri.EscapeDataString(GameCode)}/bots");
+                $"{_baseUrl}/api/sessions/{Uri.EscapeDataString(GameCode)}/bots{kind}");
 
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
 
@@ -271,9 +272,6 @@ public class GameClient : IAsyncDisposable
         string value = body.Trim();
         return value.StartsWith('"') ? JsonSerializer.Deserialize<string>(value) : value;
     }
-    
-    
-    
 
     // Локальный сервер не должен ходить через системный прокси.
     private static readonly HttpClient Http = new(new HttpClientHandler { UseProxy = false });
@@ -332,7 +330,7 @@ public class GameClient : IAsyncDisposable
             if (string.IsNullOrWhiteSpace(_accessToken))
                 return null;
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/api/sessions/{GameCode}/players");
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/api/sessions/{GameCode}/players?snapshot=true");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
             using var response = await Http.SendAsync(request);
             response.EnsureSuccessStatusCode();
@@ -876,7 +874,7 @@ public class GameClient : IAsyncDisposable
 public sealed record PlayerDto(Guid Id, string Name);
 public sealed record GameStartedEvent(Guid? CurrentPlayerId, TurnPhase CurrentPhase);
 public sealed record TurnChangedEvent(Guid NextPlayerId, string NextPlayerUsername);
-public sealed record RollPhaseCompletedEvent(Guid PlayerId, int DiceRoll);
+public sealed record RollPhaseCompletedEvent(Guid PlayerId, int DiceRoll, ResourceProduction? Production = null);
 public sealed record PlayerTradeRequestedEvent(
     Guid Source,
     Guid Target,

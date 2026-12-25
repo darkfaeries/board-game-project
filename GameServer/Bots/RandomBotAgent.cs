@@ -5,7 +5,13 @@ namespace GameServer;
 
 public sealed record BotEvent(string Name, object Payload);
 
-public sealed class RandomBotAgent(Guid playerId, Random? random = null)
+internal sealed record BotOption(string Action, object Details, Action Apply);
+internal sealed record BotChoice(int Id, string Action, object Details);
+internal sealed record BotPlan(string Revision, object View, IReadOnlyList<BotChoice> Choices,
+    BotMemorySnapshot? Memory = null, BotRoundBudget? RoundBudget = null);
+internal sealed record BotStep(bool Applied, IReadOnlyList<BotEvent> Events, BotActionRecord? ExecutedAction = null);
+
+public sealed class RandomBotAgent(Guid playerId, Random? random = null, bool useModel = false, bool useMemory = true)
 {
     private readonly Random _random = random ?? Random.Shared;
     private int? _rolledTurn;
@@ -14,56 +20,182 @@ public sealed class RandomBotAgent(Guid playerId, Random? random = null)
         Converters = { new JsonStringEnumConverter() }
     };
     public Guid PlayerId { get; } = playerId;
+    internal bool UsesModel { get; } = useModel;
+    internal IBotMemoryStore? MemoryStore { get; init; } = useModel && useMemory ? new InMemoryBotMemoryStore() : null;
+    private long _actionSequence;
+    private bool _memoryNeedsRepair;
+    private BotRoundBudget? _roundBudget;
 
-    public IReadOnlyList<BotEvent> Step(
-        GameSession session, IGameService game, IPlayerService players, ITurnService turns,
+    internal BotPlan? Preview(GameSession session, IGameService game, IPlayerService players, ITurnService turns,
         ILogger<RandomBotAgent>? logger = null)
     {
         lock (session.Gate)
         {
-            var events = new List<BotEvent>();
+            var step = Prepare(session, game, players, turns);
+            if (step is not { Options.Count: > 0 }) return null;
+            var round = session.GetGameState().TurnNumber;
+            if (_roundBudget?.Round != round)
+                _roundBudget = new(round);
+            return MakePlan(session, step, true, logger) with { RoundBudget = _roundBudget };
+        }
+    }
+
+    internal BotStep Apply(GameSession session, IGameService game, IPlayerService players, ITurnService turns,
+        BotPlan? plan, int? id, ILogger<RandomBotAgent>? logger, BotModelDecision? decision = null)
+    {
+        lock (session.Gate)
+        {
+            var step = Prepare(session, game, players, turns, logger);
+            if (step is not { Options.Count: > 0 })
+                return new(false, Array.Empty<BotEvent>());
+            if (plan != null && !string.Equals(MakePlan(session, step, false).Revision, plan.Revision, StringComparison.Ordinal))
+                return new(false, Array.Empty<BotEvent>());
+            if (id is int choice && (choice < 1 || choice > step.Options.Count))
+                return new(false, Array.Empty<BotEvent>());
+            if (decision != null && (plan == null || decision.ActionId != id))
+                return new(false, Array.Empty<BotEvent>());
+            var option = id is int selected ? step.Options[selected - 1] : Pick(step.Options.ToArray());
             var state = session.GetGameState();
-            var player = state.GetPlayer(PlayerId);
-            if (player == null || state.Status == GameStatus.WaitingForPlayers)
-                return events;
-
-            void LogAction(string action, object details) => logger?.LogInformation(
-                "[BOT][{BotName}][{BotId}] Room={RoomCode} Turn={TurnNumber} Phase={Phase} Selected={BotAction} Details={Details}",
-                player.Name, PlayerId, session.Code, state.TurnNumber, state.Phase, action,
-                JsonSerializer.Serialize(details, LogJsonOptions));
-
-            void Emit(string name, object payload) => events.Add(new(name, payload));
-
-            void EndPhase()
+            var turnBeforeAction = state.TurnNumber;
+            var phaseBeforeAction = state.Phase;
+            var details = UsesModel && MemoryStore != null ? SafeActionDetails(option, logger) : default;
+            var source = step.Options.Count == 1 ? BotActionSource.Forced
+                : plan != null && id != null ? BotActionSource.Model : BotActionSource.Random;
+            option.Apply();
+            _actionSequence++;
+            step.AfterAction();
+            BotActionRecord? executed = null;
+            if (UsesModel && MemoryStore != null)
             {
-                LogAction("EndPhase", new { Phase = state.Phase });
-
-                var result = turns.EndTurn(session, PlayerId);
-                if (!result.Result)
-                    throw new InvalidOperationException(result.Message);
-
-                _rolledTurn = null;
-                Emit("TurnChanged", new {
-                    NextPlayerId = result.NextPlayer!.Id,
-                    NextPlayerUsername = result.NextPlayer.Name
-                    });
+                executed = new(_actionSequence, turnBeforeAction, phaseBeforeAction, option.Action, details, source);
+                // Commit before MCP replies or event publication, both of which may fail.
+                try
+                {
+                    if (MemoryStore?.RecordAction(session, PlayerId, executed, decision?.ProposedStrategy,
+                        decision != null ? plan?.Memory?.Version : null) == false)
+                        _memoryNeedsRepair = true;
+                }
+                catch (Exception ex)
+                {
+                    // The game action is already committed. Never let a memory failure trigger a second action.
+                    _memoryNeedsRepair = true;
+                    WarnMemoryFailure(logger, ex);
+                }
             }
+            return new(true, step.Events, executed);
+        }
+    }
 
-            void MoveEvents(List<AxialCoords>? route)
-            {
-                if (route != null)
-                    Emit("ExplorerMoved", new { Id = PlayerId, Route = route });
+    private BotPlan MakePlan(GameSession session, PreparedStep step, bool includeMemory,
+        ILogger<RandomBotAgent>? logger = null)
+    {
+        var choices = step.Options.Select((o, index) => new BotChoice(index + 1, o.Action, o.Details)).ToArray();
+        var state = session.GetGameState();
+        var view = BotPlayerView.Create(state, PlayerId);
+        var body = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            session.Code, _actionSequence, state.CurrentPlayerId, state.TurnNumber, state.Status, state.Phase,
+            PendingIds = state.PendingDecisions.Select(d => d.Id).ToArray(),
+            View = view, Choices = choices
+        }, LogJsonOptions);
+        var revision = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(body));
+        // Memory is advisory. Its version must not invalidate an otherwise legal game action.
+        return new(revision, view, choices, UsesModel && MemoryStore != null && includeMemory ? ReadMemory(session, logger) : null);
+    }
 
-                var next = state.PendingDecisions.FirstOrDefault(d => d.PlayerId == PlayerId);
-                if (next != null)
-                    Emit("DesicionRequired", next);
-            }
+    private BotMemorySnapshot? ReadMemory(GameSession session, ILogger<RandomBotAgent>? logger)
+    {
+        try
+        {
+            if (_memoryNeedsRepair)
+                MemoryStore?.MarkNeedsReplanning(session, PlayerId);
+            var snapshot = MemoryStore?.GetSnapshot(session, PlayerId);
+            _memoryNeedsRepair = false;
+            return snapshot;
+        }
+        catch (Exception ex)
+        {
+            _memoryNeedsRepair = true;
+            WarnMemoryFailure(logger, ex);
+            return null;
+        }
+    }
 
-            var discard = state.PendingDecisions
-                .OfType<DiscardResourcesDecision>()
-                .FirstOrDefault(d => d.PlayerId == PlayerId);
+    private JsonElement SafeActionDetails(BotOption option, ILogger<RandomBotAgent>? logger)
+    {
+        try { return BotActionDetails.Create(option.Action, option.Details); }
+        catch (Exception ex)
+        {
+            _memoryNeedsRepair = true;
+            WarnMemoryFailure(logger, ex);
+            return JsonSerializer.SerializeToElement(new { omitted = true });
+        }
+    }
 
-            if (discard != null)
+    private static void WarnMemoryFailure(ILogger<RandomBotAgent>? logger, Exception ex) =>
+        logger?.LogWarning("Bot memory unavailable ({Failure}); game actions remain authoritative.", ex.GetType().Name);
+
+    private sealed record PreparedStep(List<BotOption> Options, List<BotEvent> Events, Action AfterAction);
+
+    public IReadOnlyList<BotEvent> Step(
+        GameSession session, IGameService game, IPlayerService players, ITurnService turns,
+        ILogger<RandomBotAgent>? logger = null) =>
+        Apply(session, game, players, turns, null, null, logger).Events;
+
+    private PreparedStep? Prepare(GameSession session, IGameService game, IPlayerService players,
+        ITurnService turns, ILogger<RandomBotAgent>? logger = null)
+    {
+        var events = new List<BotEvent>();
+        var state = session.GetGameState();
+        var player = state.GetPlayer(PlayerId);
+        if (session.IsRemoved || player == null || state.Status is not (GameStatus.Setup or GameStatus.Playing))
+            return null;
+
+        void LogAction(string action, object details) => logger?.LogInformation(
+            "[BOT][{BotName}][{BotId}] Room={RoomCode} Turn={TurnNumber} Phase={Phase} Selected={BotAction} Details={Details}",
+            player.Name, PlayerId, session.Code, state.TurnNumber, state.Phase, action,
+            JsonSerializer.Serialize(details, LogJsonOptions));
+
+        void Emit(string name, object payload) => events.Add(new(name, payload));
+
+        void EndPhase()
+        {
+            var result = turns.EndTurn(session, PlayerId);
+            if (!result.Result)
+                throw new InvalidOperationException(result.Message);
+
+            _rolledTurn = null;
+            Emit("TurnChanged", new {
+                NextPlayerId = result.NextPlayer!.Id,
+                NextPlayerUsername = result.NextPlayer.Name
+                });
+        }
+
+        void MoveEvents(List<AxialCoords>? route)
+        {
+            if (route != null)
+                Emit("ExplorerMoved", new { Id = PlayerId, Route = route });
+
+            var next = state.PendingDecisions.FirstOrDefault(d => d.PlayerId == PlayerId);
+            if (next != null)
+                Emit("DesicionRequired", next);
+        }
+
+        var options = new List<BotOption>();
+        var checkVictory = false;
+        void Add(string name, object details, Action apply) =>
+            options.Add(new(name, details, () => { LogAction(name, details); apply(); }));
+        PreparedStep Done() => new(options, events, () =>
+        {
+            if (checkVictory && state.CurrentPlayerId == PlayerId && players.CheckWinCondition(session, PlayerId))
+                Emit("WinnerChecked", new { Id = PlayerId });
+        });
+
+        var discard = state.PendingDecisions.OfType<DiscardResourcesDecision>()
+            .FirstOrDefault(d => d.PlayerId == PlayerId);
+        if (discard != null)
+        {
+            Add("DiscardResources", new { discard.RequiredCount }, () =>
             {
                 var inventory = player.Resources.Resources.ToDictionary();
                 var selected = new Dictionary<ResourceType, int>();
@@ -82,262 +214,204 @@ public sealed class RandomBotAgent(Guid playerId, Random? random = null)
                     }
                 }
 
-                LogAction("TryDiscardResources", new { discard.RequiredCount, Resources = selected });
-
                 if (!game.SubmitDiscardResources(session, PlayerId, selected))
                     throw new InvalidOperationException("Bot discard rejected.");
 
                 Emit("DiscardResourcesSubmitted", new { PlayerId });
-                return events;
-            }
+            });
+            return Done();
+        }
 
-            var trade = state.PendingDecisions
-                .OfType<TradeDecision>()
-                .FirstOrDefault(d => d.TargetPlayerId == PlayerId);
+        var trade = state.PendingDecisions.OfType<TradeDecision>()
+            .FirstOrDefault(d => d.TargetPlayerId == PlayerId);
+        if (trade != null)
+        {
+            var source = state.GetPlayer(trade.SourcePlayerId);
 
-            if (trade != null)
+            var valid = trade.OfferedResources.Count > 0 && trade.RequestedResources.Count > 0 &&
+                trade.OfferedResources.Values.All(n => n > 0) && trade.RequestedResources.Values.All(n => n > 0);
+
+            var validAccept = valid && source != null &&
+                player.Resources.CanAfford(trade.RequestedResources) && source.Resources.CanAfford(trade.OfferedResources);
+
+            foreach (var accept in validAccept ? new[] { false, true } : new[] { false })
+                Add("RespondToTrade", new { Accept = accept, trade.OfferedResources, trade.RequestedResources }, () =>
+                {
+                    if (!game.SubmitTradeDecision(session, trade.TradeId, accept))
+                        throw new InvalidOperationException("Bot trade response rejected.");
+
+                    Emit("TradeDecisionSubmitted", new {
+                        SourcePlayerId = trade.SourcePlayerId,
+                        TargetPlayerId = PlayerId,
+                        trade.TradeId,
+                        IsAccepted = accept });
+                });
+            return Done();
+        }
+
+        if (state.CurrentPlayerId != PlayerId)
+            return null;
+        if (state.Status == GameStatus.Setup)
+        {
+            foreach (var node in state.Board.Nodes.Values.Where(n => n.IsStartSpace && !state.Board.IsOccupied(n.Coords)))
+                Add("InitialPlacement", new {
+                    NodeCoords = node.Coords,
+                    AdjacentHexes = node.Coords.NodeGetHexNeighbors().Where(state.Board.Hexes.ContainsKey)
+                        .Select(c => new { state.Board.Hexes[c].Terrain, state.Board.Hexes[c].NumberToken }).ToArray()
+                }, () =>
+                {
+                    if (!game.SubmitInitialPlacement(session, PlayerId, node.Coords))
+                        throw new InvalidOperationException("Bot initial placement rejected.");
+                    Emit("InitialPlacementSubmitted", new { PlayerId, NodeCoords = node.Coords,
+                        NextPlayerId = state.CurrentPlayerId, state.Status, state.Phase });
+                });
+            return Done();
+        }
+
+        checkVictory = true;
+        if (state.PendingDecisions.FirstOrDefault() is ExplorationDecision decision && decision.PlayerId == PlayerId)
+        {
+            void Exploration(string action, object args, Func<(bool Success, List<AxialCoords>? Route)> apply) =>
+                Add(action, args, () =>
+                {
+                    var result = apply();
+                    if (!result.Success)
+                        throw new InvalidOperationException("Bot exploration decision rejected.");
+                    MoveEvents(result.Route);
+                });
+            switch (decision)
             {
-                var source = state.GetPlayer(trade.SourcePlayerId);
-
-                var valid = trade.OfferedResources.Count > 0 && trade.RequestedResources.Count > 0 &&
-                    trade.OfferedResources.Values.All(n => n > 0) && trade.RequestedResources.Values.All(n => n > 0);
-
-                var accept = valid && source != null &&
-                    player.Resources.CanAfford(trade.RequestedResources) &&
-                    _random.Next(2) == 0;
-
-                LogAction("RespondToTrade", new {
-                    trade.TradeId,
-                    trade.SourcePlayerId,
-                    IsAccepted = accept,
-                    trade.OfferedResources,
-                    trade.RequestedResources });
-
-                if (!game.SubmitTradeDecision(session, trade.TradeId, accept))
-                    throw new InvalidOperationException("Bot trade response rejected.");
-
-                Emit("TradeDecisionSubmitted", new {
-                    SourcePlayerId = trade.SourcePlayerId,
-                    TargetPlayerId = PlayerId,
-                    trade.TradeId,
-                    IsAccepted = accept });
-
-                return events;
+                case ChooseEnemyDecision enemy:
+                    foreach (var type in Enum.GetValues<EnemyType>().Where(t => EnemyDestinations(state.Board, t).Any()))
+                        Exploration("ChooseEnemy", new { EnemyType = type },
+                            () => (game.SubmitChooseEnemy(session, PlayerId, enemy.Id, type), null));
+                    break;
+                case ChooseEnemyDestinationDecision destination:
+                    foreach (var hex in EnemyDestinations(state.Board, destination.EnemyType))
+                        Exploration("ChooseEnemyDestination", new { HexCoords = hex, destination.EnemyType },
+                            () => game.SubmitChooseEnemyDestination(session, PlayerId, destination.Id, hex));
+                    break;
+                case ChooseStealTargetDecision steal:
+                    foreach (var target in steal.EligiblePlayerIds.Select(id => (Guid?)id).Append(null))
+                        Exploration("ChooseStealTarget", new { TargetPlayerId = target },
+                            () => game.SubmitChooseStealTarget(session, PlayerId, steal.Id, target));
+                    break;
+                case ChooseDesertificationHexDecision desert:
+                    foreach (var hex in state.Board.Hexes.Values.Where(h => h.Region == Region.Africa &&
+                        h.Terrain == desert.Terrain && !h.IsDesertified).Select(h => h.Coords))
+                        Exploration("ChooseDesertificationHex", new { HexCoords = hex, desert.Terrain },
+                            () => game.SubmitChooseDesertificationHex(session, PlayerId, desert.Id, hex));
+                    break;
             }
+        }
+        else if (state.PendingDecisions.Count > 0 || state.PendingExplorerMove != null)
+            return null;
+        else if (state.Phase == TurnPhase.Roll)
+        {
+            if (_rolledTurn == state.TurnNumber)
+                Add("EndPhase", new { state.Phase }, EndPhase);
+            else
+                Add("RollDice", new { }, () =>
+                {
+                var roll = session.RollDice();
 
-            if (state.CurrentPlayerId != PlayerId)
-                return events;
+                logger?.LogInformation("[BOT][{BotName}][{BotId}] Room={RoomCode} DiceRoll={DiceRoll}",
+                    player.Name, PlayerId, session.Code, roll);
 
-            if (state.Status == GameStatus.Setup)
+                _rolledTurn = state.TurnNumber;
+
+                ResourceProduction? production = null;
+                if (roll == 7)
+                {
+                    game.OnSevenRolled(session);
+                    Emit("SevenRolled", new { PlayerId, DiceRoll = roll,
+                        PendingDecisions = state.PendingDecisions.Select(d => new { d.PlayerId,
+                            DecisionType = d.GetType().Name,
+                            RequiredCount = d is DiscardResourcesDecision item ? item.RequiredCount : 0 }).ToArray() });
+                }
+                else production = players.DistributeHexResources(session, roll);
+                Emit("RollPhaseCompleted", new { PlayerId, DiceRoll = roll, Production = production });
+                });
+        }
+        else
+        {
+            Add("EndPhase", new { state.Phase }, EndPhase);
+            if (state.Phase == TurnPhase.Actions)
             {
-                var nodes = state.Board.Nodes.Values
-                    .Where(n => n.IsStartSpace && !state.Board.IsOccupied(n.Coords))
+                var board = state.Board;
+                if (players.CanBuildCamp(player))
+                    foreach (var node in board.Nodes.Values.Where(n => n.HasTribeCounter && n.Tribe != null &&
+                        board.ExplorerPositions.GetValueOrDefault(n.Coords) == PlayerId))
+                        Add("ConvertExplorerToCamp", new { NodeCoords = node.Coords }, () => {
+
+                            game.ConvertExplorerToCamp(session, PlayerId, node.Coords);
+
+                            Emit("ExplorerConvertedToCamp", new {
+                                Id = PlayerId,
+                                NodeCoords = node.Coords });
+                        });
+
+                if (players.CanCreateExplorer(player) &&
+                    board.ExplorerPositions.Values.Count(id => id == PlayerId) < GameConstants.MaxExplorers)
+                    foreach (var node in board.Nodes.Values.Where(n => !board.IsOccupied(n.Coords) &&
+                        n.Coords.NodeGetNodeNeighbors().Any(c => board.CampPositions.GetValueOrDefault(c) == PlayerId)))
+                        Add("CreateExplorer", new { NodeCoords = node.Coords }, () => {
+
+                            game.CreateExplorer(session, PlayerId, node.Coords);
+
+                            Emit("ExplorerCreated", new { Id = PlayerId, NodeCoords = node.Coords });
+                        });
+
+                foreach (var progress in Enum.GetValues<ProgressType>())
+                {
+                    var level = player.Progress.GetLevel(progress);
+                    if (level < GameConstants.MaxProgressLevel &&
+                        player.Resources.CanAfford(GameCosts.AdvanceLevelCost(level + 1)))
+                        Add("AdvanceProgress", new { ProgressType = progress, TargetLevel = level + 1 }, () => {
+
+                            var result = players.AdvanceProgress(session, PlayerId, progress);
+                            if (!result.IsSuccess)
+                                throw new InvalidOperationException(result.ErrorMessage);
+
+                            Emit("ProgressAdvanced", new { Id = PlayerId, ProgressType = progress }); });
+                }
+
+                foreach (var route in GetRoutes(state, player, players))
+                    Add("MoveExplorer", new { Route = route, Cost = players.CalculateMoveCost(player, route.Count - 1) }, () => {
+
+                        MoveEvents(game.MoveExplorer(session, PlayerId, route)); });
+            }
+            else if (state.Phase == TurnPhase.Trade)
+            {
+                var resources = player.Resources.Resources
+                    .Where(r => r.Value > 0)
+                    .Select(r => r.Key)
                     .ToArray();
 
-                var node = Pick(nodes).Coords;
-
-                LogAction("TryInitialPlacement", new { NodeCoords = node });
-
-                if (!game.SubmitInitialPlacement(session, PlayerId, node))
-                    throw new InvalidOperationException("Bot initial placement rejected.");
-
-                Emit("InitialPlacementSubmitted", new { PlayerId, NodeCoords = node,
-                    NextPlayerId = state.CurrentPlayerId, state.Status, state.Phase });
-
-                return events;
-            }
-             //TODO
-            if (state.Status != GameStatus.Playing)
-                return events;
-
-            var decision = state.PendingDecisions.FirstOrDefault();
-            if (decision is ExplorationDecision && decision.PlayerId == PlayerId)
-            {
-                (bool isSuccess, List<AxialCoords>? moveResult) result;
-                switch (decision)
+                for (var a = 0; a < resources.Length; a++)
+                for (var b = a + 1; b < resources.Length; b++)
+                for (var c = b + 1; c < resources.Length; c++)
                 {
-                    case ChooseEnemyDecision enemy:
-                        var enemies = Enum.GetValues<EnemyType>()
-                            .Where(type => EnemyDestinations(state.Board, type).Any())
-                            .ToArray();
+                    var give = new Dictionary<ResourceType, int> {
+                        [resources[a]] = 1,
+                        [resources[b]] = 1,
+                        [resources[c]] = 1 };
 
-                        var enemyType = Pick(enemies);
+                    foreach (var receive in Enum.GetValues<ResourceType>())
+                        Add("TradeWithBank", new { Given = give, Received = receive }, () => {
 
-                        LogAction("TryChooseEnemy", new { DecisionId = enemy.Id, EnemyType = enemyType });
-                        result = (game.SubmitChooseEnemy(session, PlayerId, enemy.Id, enemyType), null);
-                        break;
-                    case ChooseEnemyDestinationDecision destination:
-                        var enemyDestination = Pick(EnemyDestinations(state.Board, destination.EnemyType).ToArray());
+                            players.TradeWithBank(session, PlayerId, give, receive);
 
-                        LogAction("TryChooseEnemyDestination", new {
-                            DecisionId = destination.Id,
-                            destination.EnemyType,
-                            Destination = enemyDestination });
-
-                        result = game.SubmitChooseEnemyDestination(session, PlayerId, destination.Id,
-                            enemyDestination);
-                        break;
-                    case ChooseStealTargetDecision steal:
-                        var targets = steal.EligiblePlayerIds
-                            .Select(id => (Guid?)id)
-                            .Append(null)
-                            .ToArray();
-
-                        var target = Pick(targets);
-
-                        LogAction("TryChooseStealTarget", new {
-                            DecisionId = steal.Id,
-                            TargetPlayerId = target });
-
-                        result = game.SubmitChooseStealTarget(session, PlayerId, steal.Id, target);
-                        break;
-                    case ChooseDesertificationHexDecision desert:
-                        var hexes = state.Board.Hexes.Values
-                            .Where(h => h.Region == Region.Africa &&
-                                h.Terrain == desert.Terrain &&
-                                !h.IsDesertified)
-                            .Select(h => h.Coords)
-                            .ToArray();
-
-                        var desertHex = Pick(hexes);
-
-                        LogAction("TryChooseDesertificationHex", new {
-                            DecisionId = desert.Id,
-                            desert.Terrain,
-                            HexCoords = desertHex });
-
-                        result = game.SubmitChooseDesertificationHex(session, PlayerId, desert.Id, desertHex);
-                        break;
-                    default: throw new InvalidOperationException($"Unsupported bot decision: {decision.GetType().Name}");
-                }
-
-                if (!result.isSuccess)
-                    throw new InvalidOperationException("Bot exploration decision rejected.");
-
-                MoveEvents(result.moveResult);
-            }
-            else if (state.PendingDecisions.Count > 0 || state.PendingExplorerMove != null)
-                return events;
-            else if (state.Phase == TurnPhase.Roll)
-            {
-                if (_rolledTurn == state.TurnNumber)
-                    EndPhase();
-                else
-                {
-                    LogAction("RollDice", new { });
-
-                    var roll = session.RollDice();
-
-                    logger?.LogInformation("[BOT][{BotName}][{BotId}] Room={RoomCode} DiceRoll={DiceRoll}",
-                        player.Name, PlayerId, session.Code, roll);
-
-                    _rolledTurn = state.TurnNumber;
-
-                    if (roll == 7)
-                    {
-                        game.OnSevenRolled(session);
-                        Emit("SevenRolled", new { PlayerId, DiceRoll = roll,
-                            PendingDecisions = state.PendingDecisions.Select(d => new { d.PlayerId,
-                                DecisionType = d.GetType().Name,
-                                RequiredCount = d is DiscardResourcesDecision item ? item.RequiredCount : 0 }).ToArray() });
-                    }
-                    else players.DistributeHexResources(session, roll);
-                    Emit("RollPhaseCompleted", new { PlayerId, DiceRoll = roll });
+                            Emit("BankTradeCompleted", new {
+                                PlayerId,
+                                Given = give,
+                                Received = new Dictionary<ResourceType, int> { [receive] = 1 } }); });
                 }
             }
-            else
-            {
-                var actions = new List<Action> { EndPhase };
-                if (state.Phase == TurnPhase.Actions)
-                {
-                    var board = state.Board;
-                    if (players.CanBuildCamp(player))
-                        foreach (var node in board.Nodes.Values.Where(n => n.HasTribeCounter && n.Tribe != null &&
-                            board.ExplorerPositions.GetValueOrDefault(n.Coords) == PlayerId))
-                            actions.Add(() => {
-                                LogAction("ConvertExplorerToCamp", new { NodeCoords = node.Coords });
 
-                                game.ConvertExplorerToCamp(session, PlayerId, node.Coords);
-
-                                Emit("ExplorerConvertedToCamp", new {
-                                    Id = PlayerId,
-                                    NodeCoords = node.Coords });
-                            });
-
-                    if (players.CanCreateExplorer(player) &&
-                        board.ExplorerPositions.Values.Count(id => id == PlayerId) < GameConstants.MaxExplorers)
-                        foreach (var node in board.Nodes.Values.Where(n => !board.IsOccupied(n.Coords) &&
-                            n.Coords.NodeGetNodeNeighbors().Any(c => board.CampPositions.GetValueOrDefault(c) == PlayerId)))
-                            actions.Add(() => {
-                                LogAction("CreateExplorer", new { NodeCoords = node.Coords });
-
-                                game.CreateExplorer(session, PlayerId, node.Coords);
-
-                                Emit("ExplorerCreated", new { Id = PlayerId, NodeCoords = node.Coords });
-                            });
-
-                    foreach (var progress in Enum.GetValues<ProgressType>())
-                    {
-                        var level = player.Progress.GetLevel(progress);
-                        if (level < GameConstants.MaxProgressLevel &&
-                            player.Resources.CanAfford(GameCosts.AdvanceLevelCost(level + 1)))
-                            actions.Add(() => {
-                                LogAction("AdvanceProgress", new {
-                                    ProgressType = progress,
-                                    TargetLevel = level + 1 });
-
-                                var result = players.AdvanceProgress(session, PlayerId, progress);
-                                if (!result.IsSuccess)
-                                    throw new InvalidOperationException(result.ErrorMessage);
-
-                                Emit("ProgressAdvanced", new { Id = PlayerId, ProgressType = progress }); });
-                    }
-
-                    foreach (var route in GetRoutes(state, player, players))
-                        actions.Add(() => {
-                            LogAction("MoveExplorer", new { Route = route,
-
-                            Cost = players.CalculateMoveCost(player, route.Count - 1) });
-
-                            MoveEvents(game.MoveExplorer(session, PlayerId, route)); });
-                }
-                else if (state.Phase == TurnPhase.Trade)
-                {
-                    var resources = player.Resources.Resources
-                        .Where(r => r.Value > 0)
-                        .Select(r => r.Key)
-                        .ToArray();
-
-                    for (var a = 0; a < resources.Length; a++)
-                    for (var b = a + 1; b < resources.Length; b++)
-                    for (var c = b + 1; c < resources.Length; c++)
-                    {
-                        var give = new Dictionary<ResourceType, int> {
-                            [resources[a]] = 1,
-                            [resources[b]] = 1,
-                            [resources[c]] = 1 };
-
-                        foreach (var receive in Enum.GetValues<ResourceType>())
-                            actions.Add(() => {
-                                LogAction("TradeWithBank", new { Given = give, Received = receive });
-
-                                players.TradeWithBank(session, PlayerId, give, receive);
-
-                                Emit("BankTradeCompleted", new {
-                                    PlayerId,
-                                    Given = give,
-                                    Received = new Dictionary<ResourceType, int> { [receive] = 1 } }); });
-                    }
-                }
-
-                Pick(actions.ToArray())();
-            }
-
-            if (state.CurrentPlayerId == PlayerId && players.CheckWinCondition(session, PlayerId))
-                Emit("WinnerChecked", new { Id = PlayerId });
-
-            return events;
         }
+
+        return Done();
     }
 
     private T Pick<T>(T[] items) => items.Length > 0 ? items[_random.Next(items.Length)]
