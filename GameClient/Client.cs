@@ -84,7 +84,7 @@ namespace GameClient
             _graphics.PreferredBackBufferHeight = startWindowed ? _windowedHeight : displayMode.Height;
             _graphics.IsFullScreen = !startWindowed;
             _graphics.HardwareModeSwitch = false;
-            _graphics.PreferMultiSampling = true;
+            _graphics.PreferMultiSampling = !OperatingSystem.IsLinux();
 
             Content.RootDirectory = "Content";
             IsMouseVisible = true;
