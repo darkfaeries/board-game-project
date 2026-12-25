@@ -1,9 +1,14 @@
+using System.Text.Json.Serialization;
+
 namespace GameServer;
 
 public class GameSession(ILogger<GameSession> logger, GameState gameState) : Session
 {
+    [JsonIgnore]
     public object Gate { get; } = new();
+    [JsonIgnore]
     public SemaphoreSlim StatsFlushLock { get; } = new(1, 1);
+    [JsonIgnore]
     public MatchTracker MatchTracker { get; } = new();
     public bool WinnerRecorded { get; set; }
     public Guid? WinnerPlayerId { get; set; }
@@ -12,6 +17,33 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
     {
         get => gameState.Name ?? Code;
         set => gameState.Name = value;
+    }
+    internal bool IsRemoved { get; private set; }
+    internal Guid OwnerId { get; set; }
+    internal bool HasHumanPlayers => gameState.Players.Any(player => !player.IsBot);
+    internal bool IsParticipatingOwner(Guid id) => OwnerId == id && gameState.GetPlayer(id) != null;
+    internal event Action<GameSession>? BotsClosed;
+    internal event Action<GameSession, Guid>? PlayerLeft;
+
+    internal void MarkRemoved()
+    {
+        lock (Gate)
+        {
+            if (IsRemoved) return;
+            IsRemoved = true;
+            BotsClosed?.Invoke(this);
+        }
+    }
+
+    internal void Finish(Guid? winner = null)
+    {
+        lock (Gate)
+        {
+            if (gameState.Status == GameStatus.Finished) return;
+            gameState.WinnerPlayerId = winner;
+            gameState.Status = GameStatus.Finished;
+            BotsClosed?.Invoke(this);
+        }
     }
 
     public bool JoinSession(Player new_player)
@@ -38,23 +70,24 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
 
     public bool LeaveSession(Guid id)
     {
-        if (!gameState.Players.Any(p => p.Id == id))
+        lock (Gate)
         {
-            logger.LogWarning(
-                $"Failed to remove player from session {Code}: player with id {id} doesn`t exists"
-                );
-            return false;
-        }
+            if (!gameState.Players.Any(p => p.Id == id))
+            {
+                logger.LogWarning(
+                    $"Failed to remove player from session {Code}: player with id {id} doesn`t exists"
+                    );
+                return false;
+            }
 
-        gameState.Players.RemoveAll(p => p.Id == id);
+            gameState.Players.RemoveAll(p => p.Id == id);
+            PlayerLeft?.Invoke(this, id);
 
-        if (gameState.Players.Count == 0)
-        {
-            gameState.CurrentPlayerId = null;
+            if (gameState.Players.Count == 0)
+                gameState.CurrentPlayerId = null;
+
             return true;
         }
-
-        return true;
     }
 
     public void NextPlayer()

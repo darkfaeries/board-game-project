@@ -1,3 +1,4 @@
+using GameDomain.Friendship;
 using Microsoft.EntityFrameworkCore;
 
 namespace GameServer;

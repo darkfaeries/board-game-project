@@ -1,3 +1,5 @@
+using GameDomain.Friendship;
+
 namespace GameServer;
 
 public interface IFriendshipStore

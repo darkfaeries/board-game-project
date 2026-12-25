@@ -44,7 +44,7 @@ public class SessionController(IGameStore store) : ControllerBase
     }
 
     [HttpGet("{code}/players")]
-    public IActionResult GetPlayers(string code)
+    public IActionResult GetPlayers(string code, [FromQuery] bool snapshot = false)
     {
         var session = store.GetSession(code);
         if (session == null)
@@ -52,24 +52,26 @@ public class SessionController(IGameStore store) : ControllerBase
             return NotFound();
         }
 
-        var state = session.GetGameState();
-        var players = state.Players.Select(player => new
+        lock (session.Gate)
         {
-            player.Id,
-            player.Name,
-            player.Color,
-            player.Resources,
-            player.Progress,
-            player.TribesCollected,
-            CampPositions = state.Board.CampPositions
-                .Where(position => position.Value == player.Id)
-                .Select(position => position.Key),
-            ExplorerPositions = state.Board.ExplorerPositions
-                .Where(position => position.Value == player.Id)
-                .Select(position => position.Key)
-        });
-
-        return Ok(players);
+            var state = session.GetGameState();
+            var players = state.Players.Select(player => new
+            {
+                player.Id,
+                player.Name,
+                player.Color,
+                player.Resources,
+                player.Progress,
+                player.TribesCollected,
+                CampPositions = state.Board.CampPositions
+                    .Where(position => position.Value == player.Id)
+                    .Select(position => position.Key).ToArray(),
+                ExplorerPositions = state.Board.ExplorerPositions
+                    .Where(position => position.Value == player.Id)
+                    .Select(position => position.Key).ToArray()
+            }).ToArray();
+            return snapshot ? Ok(new { state.WinnerPlayerId, Players = players }) : Ok(players);
+        }
     }
 
     [HttpGet("{code}/players/{playerId}")]
