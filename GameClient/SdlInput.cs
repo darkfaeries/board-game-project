@@ -79,6 +79,33 @@ internal static class SdlInput
         }
     }
 
+    public static void PollPhysicalAlphanumericPresses(bool[] previousDown, List<char> pressed, bool emit)
+    {
+        pressed.Clear();
+        var state = SDL_GetKeyboardState(out int count);
+        int limit = Math.Min(count, previousDown.Length);
+
+        // SDL scancodes: A..Z (4..29), 1..9 (30..38), 0 (39), KP_1..KP_9 (89..97), KP_0 (98)
+        for (int sc = 4; sc < limit; sc++)
+        {
+            char mapped = sc switch
+            {
+                >= 4 and <= 29 => (char)('a' + (sc - 4)),
+                >= 30 and <= 38 => (char)('1' + (sc - 30)),
+                39 => '0',
+                >= 89 and <= 97 => (char)('1' + (sc - 89)),
+                98 => '0',
+                _ => '\0'
+            };
+            if (mapped == '\0') continue;
+
+            bool down = Marshal.ReadByte(state, sc) != 0;
+            if (emit && down && !previousDown[sc])
+                pressed.Add(mapped);
+            previousDown[sc] = down;
+        }
+    }
+
     public static bool TryCopy(string text) => SDL_SetClipboardText(text) == 0;
 
     public static string Read()

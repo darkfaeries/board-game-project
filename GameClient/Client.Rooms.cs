@@ -10,7 +10,7 @@ namespace GameClient;
 
 public partial class Client
 {
-    private enum RoomPage { Home, Games, Join, Create, Lobby, Settings, Registration, AccountLogin, Friends, AddFriend, Requests, Invites }
+    private enum RoomPage { Home, Games, Join, Create, Lobby, Settings, Registration, AccountLogin, Friends, AddFriend, Requests, Invites, Achievements, Leaderboard }
     private enum MapChoice { Random, Earth, Standard }
 
     private static readonly Rectangle RoomDesign = new(0, 0, 1672, 941);
@@ -18,6 +18,7 @@ public partial class Client
     private RenderTarget2D _roomCanvas = null!;
     private SpriteBatch _roomBatch = null!;
     private Rectangle _roomViewport;
+    private float _roomScale = 1f;
     private RoomPage _roomPage;
     private RoomPage _joinReturnPage;
     private RoomPage _createReturnPage;
@@ -43,17 +44,16 @@ public partial class Client
     private void LoadRoomUi()
     {
         LoadRoomArt();
-        _roomCanvas = new RenderTarget2D(GraphicsDevice, RoomDesign.Width, RoomDesign.Height);
+        UpdateRoomViewportAndCanvas(rebuildPage: false);
         _roomBatch = new SpriteBatch(GraphicsDevice);
-        _roomDesktop = new Desktop { BoundsFetcher = () => RoomDesign, HasExternalTextInput = true };
+        _roomDesktop = new Desktop { BoundsFetcher = () => new Rectangle(0, 0, _roomCanvas.Width, _roomCanvas.Height), HasExternalTextInput = true };
         Window.TextInput += OnRoomTextInput;
         MyraEnvironment.MouseInfoGetter = () =>
         {
             var mouse = MyraEnvironment.DefaultMouseInfoGetter();
             var point = WindowPointer.InViewport(GraphicsDevice);
             mouse.Position = IsActive && _roomViewport.Contains(point)
-                ? new Point((point.X - _roomViewport.X) * RoomDesign.Width / _roomViewport.Width,
-                    (point.Y - _roomViewport.Y) * RoomDesign.Height / _roomViewport.Height)
+                ? new Point(point.X - _roomViewport.X, point.Y - _roomViewport.Y)
                 : new Point(-1, -1);
             return mouse;
         };
@@ -81,13 +81,26 @@ public partial class Client
             _roomDesktop.OnChar(args.Character);
     }
 
-    private void DrawRoomUi()
+    private void UpdateRoomViewportAndCanvas(bool rebuildPage)
     {
         var viewport = GraphicsDevice.Viewport;
         float scale = Math.Min((float)viewport.Width / RoomDesign.Width, (float)viewport.Height / RoomDesign.Height);
         int width = Math.Max(1, (int)MathF.Round(RoomDesign.Width * scale));
         int height = Math.Max(1, (int)MathF.Round(RoomDesign.Height * scale));
         _roomViewport = new Rectangle((viewport.Width - width) / 2, (viewport.Height - height) / 2, width, height);
+
+        if (_roomCanvas is not null && _roomCanvas.Width == width && _roomCanvas.Height == height)
+            return;
+
+        _roomCanvas?.Dispose();
+        _roomCanvas = new RenderTarget2D(GraphicsDevice, width, height);
+        _roomScale = (float)width / RoomDesign.Width;
+        if (rebuildPage) BuildRoomPage();
+    }
+
+    private void DrawRoomUi()
+    {
+        UpdateRoomViewportAndCanvas(rebuildPage: true);
 
         GraphicsDevice.SetRenderTarget(_roomCanvas);
         GraphicsDevice.Clear(Color.Black);
@@ -106,6 +119,10 @@ public partial class Client
             _roomsRequest?.Cancel();
             _roomsRequest = null;
         }
+        if (_roomPage == RoomPage.Achievements && page != RoomPage.Achievements)
+            CancelAchievementsRequest();
+        if (_roomPage == RoomPage.Leaderboard && page != RoomPage.Leaderboard)
+            CancelLeaderboardRequest();
         _roomPage = page;
         _appState = AppState.MainMenu;
         _roomMessage = "";
@@ -127,6 +144,8 @@ public partial class Client
     {
         _roomsRequest?.Cancel();
         _roomsRequest = null;
+        CancelAchievementsRequest();
+        CancelLeaderboardRequest();
         _roomDesktop.FocusedKeyboardWidget = null;
         _mapScreen.ResetPointerInput();
         _appState = AppState.InGame;
@@ -154,6 +173,7 @@ public partial class Client
             case RoomPage.Games:
             case RoomPage.Registration:
             case RoomPage.AccountLogin:
+            case RoomPage.Achievements:
                 OpenRoomPage(RoomPage.Home);
                 break;
             case RoomPage.Home when _gameStarted:

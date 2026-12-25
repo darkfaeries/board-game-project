@@ -42,7 +42,10 @@ public partial class Client
             ("blue", "painted/portrait-blue.png"), ("green", "painted/portrait-green.png"),
             ("red", "painted/portrait-red.png"), ("yellow", "painted/portrait-yellow.png"),
             ("map-random", "rooms/map-random.png"), ("map-earth", "rooms/map-earth.png"),
-            ("map-standard", "rooms/map-standard.png")
+            ("map-standard", "rooms/map-standard.png"),
+            ("ach-spear", "painted/spear.png"), ("ach-camp", "painted/camp.png"),
+            ("ach-explore", "painted/explore.png"), ("ach-hide", "painted/hide.png"),
+            ("ach-meat", "painted/meat.png"), ("ach-flint", "painted/flint.png")
         };
         foreach (var (key, file) in textures)
             _roomArt.Add(key, Texture2D.FromFile(GraphicsDevice, System.IO.Path.Combine(assets, file),
@@ -72,6 +75,8 @@ public partial class Client
             case RoomPage.AddFriend: BuildAddFriend(root); break;
             case RoomPage.Requests: BuildFriendRequests(root); break;
             case RoomPage.Invites: BuildLobbyInvites(root); break;
+            case RoomPage.Achievements: BuildAchievementsPage(root); break;
+            case RoomPage.Leaderboard: BuildLeaderboardPage(root); break;
         }
         if (_roomPage != RoomPage.Home)
             RoomButton(root, new Rectangle(24, 20, 220, 78), "", RoomBack, !_roomBusy, art: "back");
@@ -117,7 +122,6 @@ public partial class Client
             RoomButton(root, new Rectangle(556, 560, 560, 80), "Войти по коду", OpenJoin, !_roomBusy);
             x = 556; w = 560; y = 650;
         }
-
         if (_networkClient.IsSignedInToAccount)
         {
             var invites = new Rectangle(x, y, w, 80);   // той же ширины, что кнопки выше
@@ -126,7 +130,9 @@ public partial class Client
             y += 90;
         }
 
-        RoomButton(root, new Rectangle(636, y, 400, 76), "Выйти", Exit, !_roomBusy);
+        RoomButton(root, new Rectangle(500, y, 216, 76), "Достижения", OpenAchievements, !_roomBusy, size: 28);
+        RoomButton(root, new Rectangle(728, y, 216, 76), "Лидеры", OpenLeaderboard, !_roomBusy, size: 29);
+        RoomButton(root, new Rectangle(956, y, 216, 76), "Выйти", Exit, !_roomBusy, size: 29);
         RoomNotice(root, new Rectangle(440, y + 82, 792, 40));
     }
     
@@ -398,20 +404,23 @@ public partial class Client
     private void RoomImage(Panel root, string key, Rectangle bounds) =>
         RoomPlace(root, new Image { Renderable = RoomTexture(key) }, bounds);
 
-    private static void RoomRule(Panel root, Rectangle bounds) =>
+    private int S(int value) => Math.Max(1, (int)MathF.Round(value * _roomScale));
+    private int SCoord(int value) => (int)MathF.Round(value * _roomScale);
+
+    private void RoomRule(Panel root, Rectangle bounds) =>
         RoomPlace(root, new Panel { Background = new SolidBrush(RoomGold * .65f) }, bounds);
 
-    private static Panel RoomCard(bool selected = false) => new()
+    private Panel RoomCard(bool selected = false) => new()
     {
         Background = new SolidBrush(RoomSlate),
         Border = new SolidBrush(selected ? RoomGold : RoomLine),
-        BorderThickness = new Thickness(selected ? 3 : 2)
+        BorderThickness = new Thickness(S(selected ? 3 : 2))
     };
 
     private Label MakeRoomLabel(string text, int size, bool center, Color? color) => new()
     {
         Text = text,
-        Font = _roomFont.GetFont(size),
+        Font = _roomFont.GetFont(Math.Max(10f, size * _roomScale)),
         TextColor = color ?? RoomInk,
         TextAlign = center ? FontStashSharp.RichText.TextHorizontalAlignment.Center :
             FontStashSharp.RichText.TextHorizontalAlignment.Left,
@@ -422,7 +431,7 @@ public partial class Client
     {
         var cell = new Panel();
         var label = MakeRoomLabel(text, size, center, color);
-        label.Width = bounds.Width;
+        label.Width = S(bounds.Width);
         label.VerticalAlignment = VerticalAlignment.Center;
         cell.Widgets.Add(label);
         RoomPlace(root, cell, bounds);
@@ -458,7 +467,7 @@ public partial class Client
     private T RoomInput<T>(Panel root, T input, Rectangle bounds, string text, string hint, bool enabled, bool centerText = false)
         where T : TextBox
     {
-        input.Font = _roomFont.GetFont(33);
+        input.Font = _roomFont.GetFont(Math.Max(12f, 33 * _roomScale));
         input.Text = text;
         input.HintText = hint;
         input.HintTextEnabled = true;
@@ -468,11 +477,12 @@ public partial class Client
         input.DisabledTextColor = RoomMuted;
         input.Background = new SolidBrush(new Color(26, 24, 23));
         input.Border = new SolidBrush(RoomLine);
-        const int border = 2;
+        int border = S(2);
+        int padX = S(16);
         input.BorderThickness = new Thickness(border);
         // Myra draws the caret from the content origin even when the text is vertically centered.
-        int vertical = Math.Max(5, (int)MathF.Round((bounds.Height - input.Font.FontSize) / 2f) - border);
-        input.Padding = new Thickness(16, vertical);
+        int vertical = Math.Max(S(5), (int)MathF.Round((S(bounds.Height) - input.Font.FontSize) / 2f) - border);
+        input.Padding = new Thickness(padX, vertical);
         input.TextVerticalAlignment = VerticalAlignment.Center;
         input.ClipToBounds = true;
         input.Enabled = enabled;
@@ -481,8 +491,8 @@ public partial class Client
             void CenterInput(string value)
             {
                 string displayed = input.PasswordField ? new string('•', value.Length) : value;
-                int left = Math.Max(16, (int)MathF.Round((bounds.Width - input.Font.MeasureString(displayed).X) / 2) - border);
-                input.Padding = new Thickness(left, vertical, 16, vertical);
+                int left = Math.Max(padX, (int)MathF.Round((S(bounds.Width) - input.Font.MeasureString(displayed).X) / 2) - border);
+                input.Padding = new Thickness(left, vertical, padX, vertical);
             }
 
             CenterInput(text);
@@ -527,13 +537,12 @@ public partial class Client
         RoomNotice(root, new Rectangle(305, 800, 1056, 40),
             _isConnected ? "Чтобы принять приглашение, сначала покиньте текущую комнату." : "");
     }
-    
-    private static void RoomPlace(Panel parent, Widget widget, Rectangle bounds)
+    private void RoomPlace(Panel parent, Widget widget, Rectangle bounds)
     {
-        widget.Left = bounds.X;
-        widget.Top = bounds.Y;
-        widget.Width = bounds.Width;
-        widget.Height = bounds.Height;
+        widget.Left = SCoord(bounds.X);
+        widget.Top = SCoord(bounds.Y);
+        widget.Width = Math.Max(1, SCoord(bounds.Right) - widget.Left);
+        widget.Height = Math.Max(1, SCoord(bounds.Bottom) - widget.Top);
         parent.Widgets.Add(widget);
     }
     
