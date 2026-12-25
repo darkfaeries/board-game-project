@@ -11,13 +11,19 @@ internal interface IModelBotPolicy
     Task<BotModelDecision?> ChooseAsync(BotDecisionContext context, CancellationToken token);
 }
 
+internal sealed class BotRoundBudget(int round)
+{
+    internal int Round { get; } = round;
+    internal int Attempts { get; set; }
+}
+
 internal sealed class ModelRequestBudget
 {
     private readonly object _gate = new();
     private DateOnly _date;
     private int _attempts;
 
-    internal bool TryReserve(DateOnly day, int maximum)
+    internal bool TryReserve(DateOnly day, int maximum, BotRoundBudget? round = null, int roundLimit = int.MaxValue)
     {
         lock (_gate)
         {
@@ -26,9 +32,10 @@ internal sealed class ModelRequestBudget
                 _date = day;
                 _attempts = 0;
             }
-            if (_attempts >= maximum)
+            if (_attempts >= maximum || (round != null && round.Attempts >= roundLimit))
                 return false;
             _attempts++;
+            if (round != null) round.Attempts++;
             return true;
         }
     }
@@ -45,11 +52,12 @@ internal sealed class TimewebBotPolicy(HttpClient client, IConfiguration config,
     private readonly bool _enabled = config.GetValue<bool>("Bots:Timeweb:Enabled");
     private readonly bool _memoryEnabled = config.GetValue<bool>("Bots:Memory:Enabled");
     private readonly int _dailyAttempts = Math.Clamp(config.GetValue("Bots:Timeweb:MaxRequestsPerDay", 30), 0, 1000);
+    private readonly int _roundLimit = config.GetValue("Bots:Timeweb:MaxRequestsPerBotPerRound", 4);
     private readonly BotReasoningSettings _reasoning = ResolveReasoning(config, logger);
     private int _reasoningViolation;
 
     public bool IsEnabled => _enabled && !string.IsNullOrWhiteSpace(_key) &&
-        !string.IsNullOrWhiteSpace(_model) && _dailyAttempts > 0 && _reasoning.Allowed &&
+        !string.IsNullOrWhiteSpace(_model) && _dailyAttempts > 0 && _roundLimit > 0 && _reasoning.Allowed &&
         Volatile.Read(ref _reasoningViolation) == 0;
 
     private static BotReasoningSettings ResolveReasoning(IConfiguration configuration, ILogger<TimewebBotPolicy> log)
@@ -79,9 +87,9 @@ internal sealed class TimewebBotPolicy(HttpClient client, IConfiguration config,
             logger.LogDebug("[BOT_MODEL] Request skipped: {Reason}.", "prompt-limit");
             return null;
         }
-        if (!budget.TryReserve(DateOnly.FromDateTime(DateTime.UtcNow), _dailyAttempts))
+        if (!budget.TryReserve(DateOnly.FromDateTime(DateTime.UtcNow), _dailyAttempts, context.RoundBudget, _roundLimit))
         {
-            logger.LogDebug("[BOT_MODEL] Request skipped: {Reason}.", "daily-budget");
+            logger.LogDebug("[BOT_MODEL] Request skipped: daily or per-bot round budget exhausted.");
             return null;
         }
 

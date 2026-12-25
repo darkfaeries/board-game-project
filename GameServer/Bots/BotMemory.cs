@@ -30,7 +30,7 @@ internal sealed record BotMemorySnapshot(
 internal sealed record BotModelDecision(int ActionId, BotStrategy? ProposedStrategy = null);
 
 // JSON returned by the private MCP read tools, not domain objects.
-internal sealed record BotDecisionContext(string GameView, string LegalActions, string Memory);
+internal sealed record BotDecisionContext(string GameView, string LegalActions, string Memory, BotRoundBudget? RoundBudget = null);
 
 internal static class BotMemoryLimits
 {

@@ -8,7 +8,7 @@ public sealed record BotEvent(string Name, object Payload);
 internal sealed record BotOption(string Action, object Details, Action Apply);
 internal sealed record BotChoice(int Id, string Action, object Details);
 internal sealed record BotPlan(string Revision, object View, IReadOnlyList<BotChoice> Choices,
-    BotMemorySnapshot? Memory = null);
+    BotMemorySnapshot? Memory = null, BotRoundBudget? RoundBudget = null);
 internal sealed record BotStep(bool Applied, IReadOnlyList<BotEvent> Events, BotActionRecord? ExecutedAction = null);
 
 public sealed class RandomBotAgent(Guid playerId, Random? random = null, bool useModel = false, bool useMemory = true)
@@ -24,6 +24,7 @@ public sealed class RandomBotAgent(Guid playerId, Random? random = null, bool us
     internal IBotMemoryStore? MemoryStore { get; init; } = useModel && useMemory ? new InMemoryBotMemoryStore() : null;
     private long _actionSequence;
     private bool _memoryNeedsRepair;
+    private BotRoundBudget? _roundBudget;
 
     internal BotPlan? Preview(GameSession session, IGameService game, IPlayerService players, ITurnService turns,
         ILogger<RandomBotAgent>? logger = null)
@@ -31,7 +32,11 @@ public sealed class RandomBotAgent(Guid playerId, Random? random = null, bool us
         lock (session.Gate)
         {
             var step = Prepare(session, game, players, turns);
-            return step is { Options.Count: > 0 } ? MakePlan(session, step, true, logger) : null;
+            if (step is not { Options.Count: > 0 }) return null;
+            var round = session.GetGameState().TurnNumber;
+            if (_roundBudget?.Round != round)
+                _roundBudget = new(round);
+            return MakePlan(session, step, true, logger) with { RoundBudget = _roundBudget };
         }
     }
 

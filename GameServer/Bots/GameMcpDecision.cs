@@ -75,7 +75,7 @@ internal static class GameMcpDecision
             var view = await ReadTool("get_game_view");
             var actionList = await ReadTool("list_legal_actions");
             var memory = await ReadTool("get_bot_memory");
-            var selected = await policy.ChooseAsync(new(view, actionList, memory), lifetime.Token).WaitAsync(lifetime.Token);
+            var selected = await policy.ChooseAsync(new(view, actionList, memory, plan.RoundBudget), lifetime.Token).WaitAsync(lifetime.Token);
             lock (gate)
                 decision = selected;
             if (selected is { ActionId: var actionId } && plan.Choices.Any(c => c.Id == actionId))
