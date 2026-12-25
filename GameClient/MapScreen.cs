@@ -14,7 +14,7 @@ public partial class MapScreen
 
     private enum BoardActionMode { None, CreateExplorer, MoveExplorer, ConvertToCamp }
     private enum TradeMode { Player, Bank }
-    private enum TurnButtonAction { Roll, Advance }
+    private enum TurnButtonAction { Roll, SetupRoll, Advance }
 
     private GraphicsDevice _graphicsDevice;
     private Microsoft.Xna.Framework.Content.ContentManager _content;
@@ -32,6 +32,8 @@ public partial class MapScreen
 
     private Mesh? _boardMesh;
     private Mesh _nodeMesh = null!;
+    private TexturedMesh? _desertMesh;
+    private Texture2D _desertTexture = null!;
     private TexturedMesh _regularPathMesh = null!;
     private TexturedMesh _explorationPathMesh = null!;
     private Texture2D _routeTexture = null!;
@@ -50,6 +52,7 @@ public partial class MapScreen
 
     // Действия игрока на карте.
     public event Action? RollRequested;
+    public event Action? SetupRollRequested;
     public event Action? EndTurnRequested;
     public event Action<AxialCoords>? InitialPlacementRequested;
     public event Action<AxialCoords>? CreateExplorerRequested;
@@ -182,6 +185,9 @@ public partial class MapScreen
         LoadPieceTextures();
 
         LoadTerrainTextures();
+        _desertTexture = MapTextureProcessor.Load(_graphicsDevice,
+            System.IO.Path.Combine(TileDirectory, "desertified.png"),
+            new MapRenderSettings { EnableEnhancements = false, EnableMipmaps = true }, false);
         _routeTexture = MapTextureProcessor.Load(_graphicsDevice, System.IO.Path.Combine(TileDirectory, "Route.png"), _renderSettings, true);
         CreateMapSamplers();
         _routeVisibleBounds = FindVisibleBounds(_routeTexture);
@@ -195,6 +201,7 @@ public partial class MapScreen
         _explorationPathMesh?.Dispose();
         UnloadResourceHighlight();
         _boardMesh = BuildBoardMesh();
+        RebuildDesertMesh();
         RebuildNodeMesh();
         LoadResourceHighlight();
 
@@ -219,6 +226,8 @@ public partial class MapScreen
         _explorationPathMesh?.Dispose();
         _routeTexture?.Dispose();
         _numberTokenTexture?.Dispose();
+        _desertMesh?.Dispose();
+        _desertTexture?.Dispose();
         _numberTokenLabels.Clear();
         _pixel?.Dispose();
         _circle?.Dispose();
@@ -305,6 +314,21 @@ public partial class MapScreen
             pair => pair.Value.Build(_graphicsDevice));
         // With textured terrain and sprite tokens, this builder contains only bounds.
         return hasUntexturedHexes ? mb.Build(_graphicsDevice) : null;
+    }
+
+    private void RebuildDesertMesh()
+    {
+        _desertMesh?.Dispose();
+        _desertMesh = null;
+        var deserts = _board.Hexes.Values.Where(hex => hex.IsDesertified).ToArray();
+        if (deserts.Length == 0) return;
+
+        var builder = new TexturedMeshBuilder();
+        foreach (var hex in deserts)
+            builder.AddHexagon(HexLayout.ToWorld(hex.Coords), HexLayout.HexCorners(hex.Coords), 1f,
+                _desertTexture.Width, _desertTexture.Height, new Vector2(.5f));
+
+        _desertMesh = builder.Build(_graphicsDevice);
     }
 
     private void LoadTerrainTextures()
@@ -478,6 +502,7 @@ public partial class MapScreen
         if (EndTurnButton.Contains(point))
         {
             if (AvailableTurnAction == TurnButtonAction.Roll) RollRequested?.Invoke();
+            else if (AvailableTurnAction == TurnButtonAction.SetupRoll) SetupRollRequested?.Invoke();
             else if (AvailableTurnAction == TurnButtonAction.Advance) EndTurnRequested?.Invoke();
             return;
         }
@@ -508,6 +533,7 @@ public partial class MapScreen
 
     private TurnButtonAction? AvailableTurnAction =>
         HasPendingDiscards || HasPendingTrade ? null :
+        CanRollSetupDice ? TurnButtonAction.SetupRoll :
         CanRoll ? TurnButtonAction.Roll : CanEndTurn ? TurnButtonAction.Advance : null;
 
     private bool CanBuild => !IsGameOver && !Busy && _snapshot?.IsMyTurn == true &&
@@ -516,8 +542,12 @@ public partial class MapScreen
     private bool CanTrade => !IsGameOver && !Busy && _snapshot?.IsMyTurn == true &&
                              _snapshot.Status == GameStatus.Playing &&
                              _snapshot.Phase == TurnPhase.Trade;
+    private bool CanRollSetupDice => !IsGameOver && !Busy &&
+        _snapshot is { Status: GameStatus.Setup, Phase: TurnPhase.SetupRoll, YouPlayerId: Guid playerId, Setup: { } setup } &&
+        setup.PlayersToRoll.Contains(playerId);
+
     private bool CanPlaceInitialCamp => !IsGameOver && !Busy && _snapshot?.Status == GameStatus.Setup &&
-                                        _snapshot.IsMyTurn;
+                                        _snapshot.Phase != TurnPhase.SetupRoll && _snapshot.IsMyTurn;
     private bool HasPendingTrade => _snapshot?.PendingTrade is not null;
     private bool HasIncomingTradeForMe => _snapshot?.PendingTrade is { } trade &&
                                           _snapshot.YouPlayerId is Guid myId &&
@@ -964,6 +994,15 @@ public partial class MapScreen
         DrawResourceTerrainHighlight(world);
         DrawProductionTiles(world);
 
+        if (_desertMesh is not null)
+        {
+            _graphicsDevice.BlendState = BlendState.AlphaBlend;
+            _graphicsDevice.SamplerStates[0] = _terrainSampler;
+            _textureEffect.DiffuseColor = new Vector3(1f - ResourceTerrainDimming * _resourceHighlightAlpha);
+            _desertMesh.Draw(_graphicsDevice, _textureEffect, _desertTexture);
+            _textureEffect.DiffuseColor = Vector3.One;
+        }
+
         _graphicsDevice.BlendState = BlendState.AlphaBlend;
         _graphicsDevice.SamplerStates[0] = _routeSampler;
         _regularPathMesh.Draw(_graphicsDevice, _textureEffect, _routeTexture);
@@ -993,12 +1032,7 @@ public partial class MapScreen
 
     private void DrawNumberToken(Hex hex)
     {
-        if (hex.IsDesertified)
-        {
-            DrawDisc(HexLayout.ToWorld(hex.Coords), NumberTokenDiameter, Color.SandyBrown);
-            return;
-        }
-        if (hex.NumberToken <= 0) return;
+        if (hex.IsDesertified || hex.NumberToken <= 0) return;
 
         Vector2 center = HexLayout.ToWorld(hex.Coords);
         if (_snapshot?.Exploration is { } state &&
@@ -1040,8 +1074,15 @@ public partial class MapScreen
 
         if (snapshot.Exploration is { } exploration)
         {
+            bool desertChanged = false;
             foreach (var hex in _board.Hexes.Values)
-                hex.IsDesertified = exploration.Deserts.Contains(hex.Coords);
+            {
+                bool isDesertified = exploration.Deserts.Contains(hex.Coords);
+                if (hex.IsDesertified == isDesertified) continue;
+                hex.IsDesertified = isDesertified;
+                desertChanged = true;
+            }
+            if (desertChanged) RebuildDesertMesh();
         }
         ApplyResourceProductionSnapshot(snapshot);
         if (_snapshot?.GameCode != snapshot.GameCode)
@@ -1277,16 +1318,45 @@ public partial class MapScreen
 
     private void DrawSetupInstructions()
     {
-        var you = _snapshot?.You;
-        var bounds = new Rectangle(788, 950, 660, 110);
-        Art("dock", bounds);
-        var text = CanPlaceInitialCamp
-            ? $"Выберите стартовый узел · Лагеря {you?.Camps.Count ?? 0}/3"
-            : $"Ожидайте ход игрока {_snapshot?.CurrentPlayer?.DisplayName ?? "…"}";
+        var game = _snapshot!;
+        var setup = game.Setup;
+        bool rolling = game.Phase == TurnPhase.SetupRoll;
+        var title = rolling ? "Определение очереди" : "Расстановка лагерей";
+        var text = rolling
+            ? CanRollSetupDice ? "Бросьте кубики для определения очереди" : "Ожидаем броски игроков"
+            : game.IsMyTurn
+                ? $"Выберите стартовый узел · Лагеря {game.You?.Camps.Count ?? 0}/{GameConstants.InitialCampsCount}"
+                : $"Ожидайте ход игрока {game.CurrentPlayer?.DisplayName ?? "…"}";
+
         const int inset = 80;
-        int textWidth = bounds.Width - 2 * inset;
-        CenteredLabel("Расстановка лагерей", new Rectangle(bounds.X + inset, bounds.Y + 22, textWidth, 34), 30);
-        CenteredLabel(text, new Rectangle(bounds.X + inset, bounds.Y + 57, textWidth, 30), 22, new Color(221, 207, 180));
+        const int panelWidth = 740;
+        const int textWidth = panelWidth - 2 * inset;
+        const int lineHeight = 28;
+        var details = new List<string>();
+        if (setup is not null)
+        {
+            var entries = rolling
+                ? game.Players.Select(player =>
+                    $"{player.DisplayName}: {(setup.Rolls.TryGetValue(player.Id, out int roll) ? roll.ToString() : "…")}" +
+                    (setup.PlayersToRoll.Contains(player.Id) && setup.Rolls.ContainsKey(player.Id) ? " (переброс)" : ""))
+                : setup.Order.Select((id, index) =>
+                {
+                    var name = game.Players.FirstOrDefault(player => player.Id == id)?.DisplayName ?? "…";
+                    return setup.Rolls.TryGetValue(id, out int roll)
+                        ? $"{index + 1}. {name} ({roll})"
+                        : $"{index + 1}. {name}";
+                });
+            details = WrapText(string.Join("  ·  ", entries), textWidth, _numberFontSystem.GetFont(22 * 1.18f));
+        }
+
+        int height = 110 + details.Count * lineHeight;
+        var bounds = new Rectangle(708, 1060 - height, panelWidth, height);
+        Art("dock", bounds);
+        var muted = new Color(221, 207, 180);
+        CenteredLabel(title, new Rectangle(bounds.X + inset, bounds.Y + 22, textWidth, 34), 30);
+        CenteredLabel(text, new Rectangle(bounds.X + inset, bounds.Y + 57, textWidth, 30), 22, muted);
+        for (int i = 0; i < details.Count; i++)
+            CenteredLabel(details[i], new Rectangle(bounds.X + inset, bounds.Y + 88 + i * lineHeight, textWidth, lineHeight), 22, muted);
     }
 
     private static List<string> WrapText(string text, float maxWidth, SpriteFontBase font)

@@ -128,6 +128,7 @@ namespace GameClient
                 _pendingTrade = new PendingTradeState(null);
                 _snapshotDirty = true;
             };
+            _networkClient.SetupDiceRolled += () => _snapshotDirty = true;
             _networkClient.InitialPlacementSubmitted += value =>
             {
                 _currentPlayer = new CurrentPlayerState(value.NextPlayerId);
@@ -217,6 +218,8 @@ namespace GameClient
             _mapScreen.LoadContent();
             Deactivated += (_, _) => _mapScreen.ResetPointerInput();
 
+            _mapScreen.SetupRollRequested += () => _ = RunMapActionAsync(
+                _networkClient.RollSetupDiceAsync, "Не удалось бросить кубики для расстановки");
             _mapScreen.RollRequested += () => _ = RollAsync();
             _mapScreen.EndTurnRequested += () => _ = EndTurnAsync();
             _mapScreen.InitialPlacementRequested += coords => _ = RunMapActionAsync(
@@ -445,6 +448,12 @@ namespace GameClient
                 snapshot.CurrentPlayerId = _currentPlayer.Id;
                 snapshot.Status = _gameStatus.Status;
                 snapshot.Phase = _phaseState.Phase;
+                if (snapshot.Setup is { } setup)
+                {
+                    snapshot.Status = GameStatus.Setup;
+                    snapshot.Phase = setup.Phase;
+                    snapshot.CurrentPlayerId = setup.CurrentPlayerId;
+                }
                 snapshot.RollUsed = _phaseState.RollUsed;
                 snapshot.LastRoll = _phaseState.LastRoll;
                 snapshot.WinnerPlayerId = _winner.PlayerId;

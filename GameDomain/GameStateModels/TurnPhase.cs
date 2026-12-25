@@ -8,5 +8,7 @@ public enum TurnPhase
 {
     Roll,
     Trade,
-    Actions
+    Actions,
+    SetupRoll,
+    SetupPlacement
 }

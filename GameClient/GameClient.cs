@@ -34,6 +34,7 @@ public class GameClient : IAsyncDisposable
     public event Action<int>? PlayerCountChanged;
     public event Action<List<PlayerDto>>? PlayerListChanged;
     public event Action<GameStartedEvent>? GameStarted;
+    public event Action? SetupDiceRolled;
     public event Action<TurnChangedEvent>? TurnChanged;
     public event Action<SevenRolledEvent>? SevenRolled;
     public event Action<DiscardResourcesSubmittedEvent>? DiscardResourcesSubmitted;
@@ -344,12 +345,24 @@ public class GameClient : IAsyncDisposable
             string json = await response.Content.ReadAsStringAsync();
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement;
-            var snapshot = GameSnapshotParser.ParsePlayers(root.GetProperty("players").GetRawText(), null, null);
-            if (root.TryGetProperty("roomName", out var roomName) && roomName.ValueKind == JsonValueKind.String)
-                snapshot.RoomName = roomName.GetString();
+            var players = root.ValueKind switch
+            {
+                JsonValueKind.Array => root,
+                JsonValueKind.Object => root.GetProperty("players"),
+                _ => throw new JsonException("Expected a player array or a session snapshot object.")
+            };
+            var snapshot = GameSnapshotParser.ParsePlayers(players.GetRawText(), null, null);
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                if (root.TryGetProperty("roomName", out var roomName) && roomName.ValueKind == JsonValueKind.String)
+                    snapshot.RoomName = roomName.GetString();
+                if (root.TryGetProperty("setup", out var setup) && setup.ValueKind == JsonValueKind.Object)
+                    snapshot.Setup = setup.Deserialize<SetupSnapshot>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                if (root.TryGetProperty("exploration", out var exploration))
+                    snapshot.Exploration = exploration.Deserialize<ExplorationSnapshot>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            }
             await Task.WhenAll(snapshot.Players.Where(player => player.VictoryPoints == null)
                 .Select(player => ReadVictoryPointsAsync(code, player)));
-            snapshot.Exploration = root.GetProperty("exploration").Deserialize<ExplorationSnapshot>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
             return snapshot;
         }
         catch (Exception ex)
@@ -471,6 +484,9 @@ public class GameClient : IAsyncDisposable
 
     public Task<(bool Ok, string? Error)> EndTurnAsync() =>
         InvokeGameMethodAsync("EndTurn", false);
+
+    public Task<(bool Ok, string? Error)> RollSetupDiceAsync() =>
+        InvokeGameMethodAsync("RollSetupDice", false);
 
     public Task<(bool Ok, string? Error)> SubmitInitialPlacementAsync(AxialCoords nodeCoords) =>
         InvokeGameMethodAsync("SubmitInitialPlacement", false, nodeCoords);
@@ -629,6 +645,7 @@ public class GameClient : IAsyncDisposable
             }
             PlayerCountChanged?.Invoke(PlayerCount);
         });
+        _hub.On<JsonElement>("SetupDiceRolled", _ => SetupDiceRolled?.Invoke());
         _hub.On<GameStartedEvent>("GameStarted", value => GameStarted?.Invoke(value));
         _hub.On<TurnChangedEvent>("TurnChanged", value => TurnChanged?.Invoke(value));
         _hub.On<SevenRolledEvent>("SevenRolled", value => SevenRolled?.Invoke(value));
@@ -644,6 +661,7 @@ public class GameClient : IAsyncDisposable
             value => PlayerTradeRequested?.Invoke(value));
         _hub.On<BankTradeCompletedEvent>("BankTradeCompleted", value => BankTradeCompleted?.Invoke(value));
         _hub.On<ExplorerCreatedEvent>("ExplorerCreated", value => ExplorerCreated?.Invoke(value));
+        _hub.On<JsonElement>("DesicionRequired", _ => ExplorationChanged?.Invoke());
         _hub.On<Guid>("ExplorationChanged", _ => ExplorationChanged?.Invoke());
         _hub.On<ExplorerMovedEvent>("ExplorerMoved", value => ExplorerMoved?.Invoke(value));
         _hub.On<ExplorerConvertedToCampEvent>(
