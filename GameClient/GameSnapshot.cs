@@ -103,10 +103,19 @@ public static class GameSnapshotParser
         };
 
         using var document = JsonDocument.Parse(json);
-        if (document.RootElement.ValueKind != JsonValueKind.Array)
+        var players = document.RootElement;
+        if (players.ValueKind == JsonValueKind.Object)
+        {
+            if (TryGetProperty(players, "winnerPlayerId", out var winner) &&
+                winner.ValueKind == JsonValueKind.String && winner.TryGetGuid(out var winnerId))
+                snapshot.WinnerPlayerId = winnerId;
+            if (!TryGetProperty(document.RootElement, "players", out players))
+                return snapshot;
+        }
+        if (players.ValueKind != JsonValueKind.Array)
             return snapshot;
 
-        foreach (var element in document.RootElement.EnumerateArray())
+        foreach (var element in players.EnumerateArray())
         {
             if (element.ValueKind == JsonValueKind.Object)
             {

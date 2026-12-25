@@ -39,7 +39,7 @@ public class BotsController : ControllerBase
         lock (session.Gate)
         {
             if (!Guid.TryParse(claim, out var userId) ||
-                session.GetGameState().GetPlayer(userId) == null)
+                !session.IsParticipatingOwner(userId))
                 return Forbid();
 
             try

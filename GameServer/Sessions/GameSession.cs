@@ -5,6 +5,9 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
     public object Gate { get; } = new();
     public string Code { get; } = Guid.NewGuid().ToString("N")[..6].ToUpper();
     internal bool IsRemoved { get; private set; }
+    internal Guid OwnerId { get; set; }
+    internal bool HasHumanPlayers => gameState.Players.Any(player => !player.IsBot);
+    internal bool IsParticipatingOwner(Guid id) => OwnerId == id && gameState.GetPlayer(id) != null;
     internal event Action<GameSession>? BotsClosed;
     internal event Action<GameSession, Guid>? PlayerLeft;
 
@@ -18,11 +21,12 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
         }
     }
 
-    internal void Finish()
+    internal void Finish(Guid? winner = null)
     {
         lock (Gate)
         {
             if (gameState.Status == GameStatus.Finished) return;
+            gameState.WinnerPlayerId = winner;
             gameState.Status = GameStatus.Finished;
             BotsClosed?.Invoke(this);
         }
@@ -209,7 +213,7 @@ public class GameSession(ILogger<GameSession> logger, GameState gameState) : Ses
         }
 
         var won = victoryPoints >= GameConstants.VictoryPointsToWin;
-        if (won) Finish();
-        return won;
+        if (won) Finish(playerId);
+        return won && gameState.WinnerPlayerId == playerId;
     }
 }

@@ -13,9 +13,9 @@ internal sealed class SessionBotRunner : IAsyncDisposable
     private readonly IHubContext<GameHub> _hub;
     private readonly ILogger<SessionBotRunner> _logger;
     private readonly IModelBotPolicy _policy;
-    private readonly Dictionary<Guid, (int Turn, int Attempts)> _modelAttempts = new();
     private readonly HashSet<Guid> _failedAgents = new();
     private readonly CancellationTokenSource _cancellation;
+    private readonly CancellationToken _serverStopping;
 
     public GameSession Session { get; }
     public ConcurrentDictionary<Guid, RandomBotAgent> Agents { get; }
@@ -40,6 +40,7 @@ internal sealed class SessionBotRunner : IAsyncDisposable
         _hub = hub;
         _logger = logger;
         _policy = policy;
+        _serverStopping = stoppingToken;
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         Completion = RunAsync(_cancellation.Token);
     }
@@ -72,10 +73,12 @@ internal sealed class SessionBotRunner : IAsyncDisposable
                             services.GetRequiredService<IPlayerService>(), services.GetRequiredService<ITurnService>(),
                             services.GetRequiredService<ILogger<RandomBotAgent>>(), token);
 
+                        var winningStep = events.Any(e => e.Name == "WinnerChecked");
                         foreach (var item in events)
-                            await _hub.Clients.Group(Session.Code).SendAsync(item.Name, item.Payload, token);
+                            await _hub.Clients.Group(Session.Code).SendAsync(item.Name, item.Payload,
+                                winningStep ? _serverStopping : token);
 
-                        if (events.Any(e => e.Name == "WinnerChecked"))
+                        if (winningStep)
                         {
                             _registry.CompleteSession(Session);
                             return;
@@ -116,16 +119,8 @@ internal sealed class SessionBotRunner : IAsyncDisposable
                 return Array.Empty<BotEvent>();
             if (agent.UsesModel && _policy.IsEnabled)
             {
-                var turn = Session.GetGameState().TurnNumber;
-                var previous = _modelAttempts.GetValueOrDefault(agent.PlayerId);
-                var spent = previous.Turn == turn ? previous.Attempts : 0;
-                localReason = spent >= 4 ? "round-budget" : "forced-or-no-choice";
-                if (spent < 4)
-                {
-                    plan = agent.Preview(Session, game, players, turns, logger);
-                    if (plan is { Choices.Count: > 1 })
-                        _modelAttempts[agent.PlayerId] = (turn, spent + 1);
-                }
+                localReason = "forced-or-no-choice";
+                plan = agent.Preview(Session, game, players, turns, logger);
             }
         }
 
@@ -161,6 +156,11 @@ internal sealed class SessionBotRunner : IAsyncDisposable
                 if (result.Applied)
                     return result.Events;
             }
+            catch (Exception) when (applied is { Applied: true })
+            {
+                // The room can close after submit_action commits but before MCP acknowledges it.
+                return applied.Events;
+            }
             catch (Exception ex) when (!token.IsCancellationRequested)
             {
                 localReason = "decision-error";
@@ -178,6 +178,12 @@ internal sealed class SessionBotRunner : IAsyncDisposable
         return Apply(null, null).Events;
     }
 
+    internal bool HasCommittedVictory()
+    {
+        lock (Session.Gate)
+            return Session.GetGameState().WinnerPlayerId is Guid winner && Agents.ContainsKey(winner);
+    }
+
     internal bool IsSessionActive()
     {
         if (!_registry.IsRegistered(Session.Code, Agents))
@@ -187,12 +193,8 @@ internal sealed class SessionBotRunner : IAsyncDisposable
             return false;
 
         lock (Session.Gate)
-            return !Session.IsRemoved && Session.GetGameState().Status != GameStatus.Finished && HasHuman(Session, Agents);
+            return !Session.IsRemoved && Session.GetGameState().Status != GameStatus.Finished && Session.HasHumanPlayers;
     }
-
-    // Called with the session lock. A bot-only room must never continue spending model credits.
-    internal static bool HasHuman(GameSession session, ConcurrentDictionary<Guid, RandomBotAgent> agents) =>
-        session.GetGameState().Players.Any(player => !agents.ContainsKey(player.Id));
 
     private bool CanAct(Guid playerId)
     {

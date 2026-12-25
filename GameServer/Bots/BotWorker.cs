@@ -29,6 +29,9 @@ internal sealed class BotWorker(
                         !ReferenceEquals(agents, runner.Agents) ||
                         !runner.IsSessionActive())
                     {
+                        // A winning step can still be returning from MCP or publishing to SignalR.
+                        if (!runner.Completion.IsCompleted && runner.HasCommittedVictory())
+                            continue;
                         runners.Remove(code);
                         await runner.DisposeAsync();
                     }
@@ -48,7 +51,7 @@ internal sealed class BotWorker(
                     lock (session.Gate)
                     {
                         if (session.GetGameState().Status == GameStatus.Finished || agents.IsEmpty ||
-                            !SessionBotRunner.HasHuman(session, agents))
+                            !session.HasHumanPlayers)
                             continue;
                     }
 

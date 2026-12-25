@@ -51,7 +51,7 @@ public sealed class BotRegistry
             session.PlayerLeft += RemovePlayer;
 
             var color = session.GivePlayerColor() ?? throw new InvalidOperationException("No available colors.");
-            var player = new Player(Guid.NewGuid(), name, color);
+            var player = new Player(Guid.NewGuid(), name, color) { IsBot = true };
             if (!session.JoinSession(player))
             {
                 session.ReturnPlayerColor(color);

@@ -313,7 +313,7 @@ public class GameClient : IAsyncDisposable
             if (string.IsNullOrWhiteSpace(_accessToken))
                 return null;
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/api/sessions/{GameCode}/players");
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/api/sessions/{GameCode}/players?snapshot=true");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
             using var response = await Http.SendAsync(request);
             response.EnsureSuccessStatusCode();
