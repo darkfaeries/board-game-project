@@ -1,4 +1,4 @@
-namespace GameServer;
+namespace GameDomain.Friendship;
 
 public enum FriendshipStatus { Pending = 0, Accepted = 1 }
 

@@ -1,3 +1,5 @@
+using GameDomain.Friendship;
+
 namespace GameServer;
 
 public interface IFriendNotifier
@@ -6,4 +8,5 @@ public interface IFriendNotifier
     Task RequestAcceptedAsync(Guid toUserId, FriendDto newFriend);
     Task FriendRemovedAsync(Guid toUserId, Guid removedByUserId);
     Task StatusChangedAsync(Guid userId);
+    Task LobbyInviteAsync(Guid toUserId, LobbyInviteDto dto);
 }

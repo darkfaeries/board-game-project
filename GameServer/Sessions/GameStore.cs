@@ -32,12 +32,18 @@ public class GameStore(
 
     public bool RemoveSession(string code)
     {
-        if (!Sessions.TryRemove(code, out var _))
+        if (!Sessions.TryGetValue(code, out var session))
         {
             logger.LogWarning($"Session with ID {code} doesn`t exist");
             return false;
         }
-        return true;
+        lock (session.Gate)
+        {
+            if (!((ICollection<KeyValuePair<string, GameSession>>)Sessions).Remove(new(code, session)))
+                return false;
+            session.MarkRemoved();
+            return true;
+        }
     }
 
     public GameSession CreateSession()

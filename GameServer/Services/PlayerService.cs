@@ -9,12 +9,12 @@ public class PlayerService : IPlayerService
         _logger = logger;
     }
 
-    public void DistributeHexResources(GameSession session, int diceValue)
+    public ResourceProduction DistributeHexResources(GameSession session, int diceValue)
     {
         if (diceValue == 7)
         {
             _logger.LogInformation("Skipping resource distribution for dice value 7.");
-            return;
+            return new ResourceProduction(Guid.NewGuid(), [], []);
         }
 
         var state = session.GetGameState();
@@ -23,6 +23,7 @@ public class PlayerService : IPlayerService
         .Where(h => h.NumberToken == diceValue && !h.IsDesertified)
         .ToList();
 
+        var grants = new List<ResourceProductionGrant>();
         foreach (var hex in activeHexes)
         {
             var resourceType = hex.GetProducedResource();
@@ -38,9 +39,15 @@ public class PlayerService : IPlayerService
                     {
                         [resourceType] = 1
                     });
+                    grants.Add(new ResourceProductionGrant(
+                        new(hex.Coords.q, hex.Coords.r), new(nodeCoords.q, nodeCoords.r),
+                        playerId, resourceType, 1));
                 }
             }
         }
+        return new ResourceProduction(Guid.NewGuid(),
+            activeHexes.Select(hex => new ProductionPosition(hex.Coords.q, hex.Coords.r)).ToArray(),
+            grants.ToArray());
     }
 
     public void AddResources(
@@ -196,7 +203,9 @@ public class PlayerService : IPlayerService
         }
 
         var points = session.CalculateVictoryPoints(playerId);
-        var isWinner = points >= GameConstants.VictoryPointsToWin;
+        var won = points >= GameConstants.VictoryPointsToWin;
+        if (won) session.Finish(playerId);
+        var isWinner = won && state.WinnerPlayerId == playerId;
         _logger.LogInformation($"Checked win condition for player {playerId}: {isWinner}.");
         return isWinner;
     }
