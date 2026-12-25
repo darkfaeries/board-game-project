@@ -79,7 +79,7 @@ namespace GameClient
             _graphics.PreferredBackBufferHeight = displayMode.Height;
             _graphics.IsFullScreen = true;
             _graphics.HardwareModeSwitch = false;
-            _graphics.PreferMultiSampling = true;
+            _graphics.PreferMultiSampling = !OperatingSystem.IsLinux();
 
             // F11/Alt+Enter returns to a usable window instead of opening a
             // 1920x1080 window that may not fit on the current monitor.
