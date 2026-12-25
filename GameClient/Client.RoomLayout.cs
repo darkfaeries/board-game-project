@@ -1,4 +1,5 @@
 using FontStashSharp;
+using GameDomain.Friendship;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Myra.Graphics2D;
@@ -36,6 +37,7 @@ public partial class Client
             ("background", "painted/backdrop.png"), ("frame", "rooms/frame.png"),
             ("gold", "painted/button-amber.png"), ("slate", "painted/button-slate.png"),
             ("title", "text.png"), ("back", "rooms/back.png"),
+            ("invite-icon", "rooms/invite-icon.png"),
             ("difficulty-track", "rooms/difficulty-track.png"), ("difficulty-stone", "rooms/difficulty-stone.png"),
             ("blue", "painted/portrait-blue.png"), ("green", "painted/portrait-green.png"),
             ("red", "painted/portrait-red.png"), ("yellow", "painted/portrait-yellow.png"),
@@ -47,6 +49,7 @@ public partial class Client
                 DefaultColorProcessors.PremultiplyAlpha));
         _roomFont = new FontSystem();
         _roomFont.AddFont(File.ReadAllBytes(System.IO.Path.Combine(assets, "painted/Alegreya-Bold.ttf")));
+        _roomArt.Add("badge", MakeCircleTexture(64, new Color(200, 60, 45)));
     }
 
     private void BuildRoomPage()
@@ -65,6 +68,10 @@ public partial class Client
             case RoomPage.Settings: BuildRoomForm(root, create: false); break;
             case RoomPage.Registration: BuildAccountForm(root, register: true); break;
             case RoomPage.AccountLogin: BuildAccountForm(root, register: false); break;
+            case RoomPage.Friends: BuildFriendsList(root); break;
+            case RoomPage.AddFriend: BuildAddFriend(root); break;
+            case RoomPage.Requests: BuildFriendRequests(root); break;
+            case RoomPage.Invites: BuildLobbyInvites(root); break;
         }
         if (_roomPage != RoomPage.Home)
             RoomButton(root, new Rectangle(24, 20, 220, 78), "", RoomBack, !_roomBusy, art: "back");
@@ -74,10 +81,24 @@ public partial class Client
                 (_accountLoginDraft.Length == 0 ? _accountLoginInput : _accountPasswordInput);
     }
 
+    private void RoomBadge(Panel root, Rectangle button, int count)
+    {
+        if (count <= 0) return;
+        var badge = new Rectangle(button.Right - 30, button.Top - 16, 44, 44);
+        RoomImage(root, "badge", badge);
+        RoomText(root, count > 9 ? "9+" : count.ToString(), badge, 26, true, Color.White);
+    }
+    
+    
+
     private void BuildRoomHome(Panel root)
     {
-        RoomImage(root, "frame", new Rectangle(396, 95, 880, 750));
+
+        int frameHeight = _networkClient.IsSignedInToAccount ? 830 : 740;
+        RoomImage(root, "frame", new Rectangle(396, 95, 880, frameHeight));
         RoomImage(root, "title", new Rectangle(561, 142, 550, 210));
+
+        int x, w, y;  
         if (_isConnected)
         {
             if (_networkClient.RoomConnection == RoomConnectionState.Connected)
@@ -86,18 +107,29 @@ public partial class Client
             else
                 RoomConnectionButton(root, new Rectangle(586, 379, 500, 94));
             RoomButton(root, new Rectangle(586, 485, 500, 82), "Покинуть комнату", () => _ = LeaveRoomAsync(), !_roomBusy);
+            x = 586; w = 500; y = 585;
         }
         else
         {
             DrawHomeAccount(root);
-            RoomButton(root, new Rectangle(556, 373, 560, 92), "Список игр", OpenGameList, !_roomBusy, true);
-            RoomButton(root, new Rectangle(556, 474, 560, 84), "Создать комнату", OpenCreate, !_roomBusy);
-            RoomButton(root, new Rectangle(556, 567, 560, 84), "Войти по коду", OpenJoin, !_roomBusy);
+            RoomButton(root, new Rectangle(556, 380, 560, 80), "Список игр", OpenGameList, !_roomBusy, true);
+            RoomButton(root, new Rectangle(556, 470, 560, 80), "Создать комнату", OpenCreate, !_roomBusy);
+            RoomButton(root, new Rectangle(556, 560, 560, 80), "Войти по коду", OpenJoin, !_roomBusy);
+            x = 556; w = 560; y = 650;
         }
-        RoomButton(root, new Rectangle(636, 680, 400, 76), "Выйти", Exit, !_roomBusy);
-        RoomNotice(root, new Rectangle(440, 768, 792, 46));
-    }
 
+        if (_networkClient.IsSignedInToAccount)
+        {
+            var invites = new Rectangle(x, y, w, 80);   // той же ширины, что кнопки выше
+            RoomButton(root, invites, "Приглашения", () => OpenRoomPage(RoomPage.Invites), !_roomBusy);
+            RoomBadge(root, invites, _lobbyInvites.Count);
+            y += 90;
+        }
+
+        RoomButton(root, new Rectangle(636, y, 400, 76), "Выйти", Exit, !_roomBusy);
+        RoomNotice(root, new Rectangle(440, y + 82, 792, 40));
+    }
+    
     private void BuildGameList(Panel root, bool behindDialog = false)
     {
         RoomFrame(root, new Rectangle(220, 75, 1232, 806), "Список игр");
@@ -183,9 +215,29 @@ public partial class Client
     private void BuildLobby(Panel root)
     {
         RoomFrame(root, new Rectangle(169, 77, 1334, 794), "Лобби");
-        RoomText(root, RoomDisplayName, new Rectangle(238, 195, 604, 65), 43, false);
-        RoomText(root, "Открытая комната", new Rectangle(851, 202, 292, 55), 30, true, RoomMuted);
-        RoomButton(root, new Rectangle(1147, 193, 282, 65), $"Код: {_networkClient.GameCode}", CopyRoomCode,
+        RoomText(root, RoomDisplayName, new Rectangle(238, 195, 380, 65), 43, false);
+        RoomText(root, "Открытая комната", new Rectangle(622, 197, 244, 55), 30, true, RoomMuted);
+        var invite = RoomButton(root, new Rectangle(871, 190, 314, 66), "", OpenFriends,
+            !_roomBusy && _networkClient.RoomConnection == RoomConnectionState.Connected);
+        var caption = new HorizontalStackPanel
+        {
+            Spacing = 7,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        caption.Widgets.Add(new Image
+        {
+            Renderable = RoomTexture("invite-icon"),
+            Width = 46,
+            Height = 35,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        var inviteLabel = MakeRoomLabel("Пригласить", 32, false, RoomInk);
+        inviteLabel.Wrap = false;
+        inviteLabel.VerticalAlignment = VerticalAlignment.Center;
+        caption.Widgets.Add(inviteLabel);
+        invite.Content = caption;
+        RoomButton(root, new Rectangle(1192, 190, 238, 66), $"Код: {_networkClient.GameCode}", CopyRoomCode,
             !_roomBusy, size: 31);
         RoomRule(root, new Rectangle(238, 269, 1191, 2));
         for (int i = 0; i < GameConstants.MaxPlayers; i++)
@@ -459,6 +511,42 @@ public partial class Client
         return input;
     }
 
+    private void BuildLobbyInvites(Panel root)
+    {
+        RoomFrame(root, new Rectangle(220, 75, 1232, 806), "Приглашения в игры");
+        RoomButton(root, new Rectangle(1144, 189, 217, 63), "Обновить",
+            () => _ = RefreshInvitesAsync(showErrors: true), !_roomBusy, size: 30);
+
+        RoomText(root, "От кого", new Rectangle(322, 267, 330, 45), 29, false, RoomMuted);
+        RoomText(root, "Комната", new Rectangle(660, 267, 200, 45), 29, true, RoomMuted);
+        RoomRule(root, new Rectangle(305, 316, 1056, 2));
+
+        if (_lobbyInvites.Count == 0)
+        {
+            RoomText(root, "Текущих приглашений нет", new Rectangle(305, 385, 1056, 90), 39, true, RoomMuted);
+        }
+        else
+        {
+            for (int i = 0; i < _lobbyInvites.Count && i < 5; i++)
+            {
+                var invite = _lobbyInvites[i];
+                int y = 330 + i * 80;
+
+                RoomText(root, invite.FromUsername, new Rectangle(322, y, 330, 65), 36, false);
+                RoomText(root, invite.Code, new Rectangle(660, y, 200, 65), 32);
+                RoomButton(root, new Rectangle(880, y + 5, 230, 55), "Войти",
+                    () => _ = EnterRoomAsync(invite.Code, create: false),
+                    !_roomBusy && !_isConnected, true, size: 28);
+                RoomButton(root, new Rectangle(1131, y + 5, 230, 55), "Скрыть",
+                    () => { _lobbyInvites.Remove(invite); BuildRoomPage(); }, !_roomBusy, size: 28);
+                RoomRule(root, new Rectangle(305, y + 75, 1056, 1));
+            }
+        }
+
+        RoomNotice(root, new Rectangle(305, 800, 1056, 40),
+            _isConnected ? "Чтобы принять приглашение, сначала покиньте текущую комнату." : "");
+    }
+    
     private static void RoomPlace(Panel parent, Widget widget, Rectangle bounds)
     {
         widget.Left = bounds.X;
@@ -467,4 +555,182 @@ public partial class Client
         widget.Height = bounds.Height;
         parent.Widgets.Add(widget);
     }
+    
+    private void BuildFriendsList(Panel root)
+    {
+        RoomFrame(root, new Rectangle(220, 75, 1232, 806), "Список друзей");
+        
+        RoomButton(root, new Rectangle(1144, 189, 217, 63), "Обновить", () => _ = RefreshFriendsAsync(), !_roomBusy, size: 30);
+
+        RoomText(root, "Имя друга", new Rectangle(322, 267, 500, 45), 29, false, RoomMuted);
+        RoomText(root, "Статус", new Rectangle(822, 267, 200, 45), 29, true, RoomMuted);
+        RoomRule(root, new Rectangle(305, 316, 1056, 2));
+
+        if (_myFriends.Count == 0)
+        {
+            RoomText(root, "У вас пока нет друзей", new Rectangle(305, 385, 1056, 90), 39, true, RoomMuted);
+        }
+        else
+        {
+            for (int i = 0; i < _myFriends.Count && i < 5; i++) // Показываем до 5 друзей на экране
+            {
+                var friend = _myFriends[i];
+                int y = 330 + i * 80;
+                
+                RoomText(root, friend.Username, new Rectangle(322, y, 500, 65), 36, false);
+                
+                string statusText = friend.Status switch
+                {
+                    PresenceStatus.Online => "В сети",
+                    PresenceStatus.InLobby => "В лобби",
+                    PresenceStatus.InGame => "В игре",
+                    _ => "Не в сети"
+                };
+                Color statusColor = friend.Status == PresenceStatus.Offline ? RoomMuted : RoomGold;
+                RoomText(root, statusText, new Rectangle(822, y, 200, 65), 30, true, statusColor);
+
+                bool canInvite = friend.Status == PresenceStatus.Online || friend.Status == PresenceStatus.InLobby;
+                RoomButton(root, new Rectangle(1044, y + 5, 317, 55), "Пригласить",
+                    () => _ = SendLobbyInviteAsync(friend), !_roomBusy && canInvite, true, size: 28);
+                
+                RoomRule(root, new Rectangle(305, y + 75, 1056, 1));
+            }
+        }
+        RoomNotice(root, new Rectangle(305, 800, 1056, 40));
+    }
+    
+    private Task SendLobbyInviteAsync(FriendDto friend) =>
+        RunRoomRequest("Отправляем приглашение…", async () =>
+        {
+            if (_networkClient.GameCode is not { } code) return "Вы не в комнате.";
+            var result = await _networkClient.InviteFriendAsync(code, friend.UserId, _networkClient.AccountToken);
+            return result.Ok ? null : result.Error ?? "Не удалось отправить приглашение.";
+        }, () => SetRoomMessage($"Приглашение отправлено игроку {friend.Username}"));
+
+    private void BuildAddFriend(Panel root)
+    {
+        RoomFrame(root, new Rectangle(220, 75, 1232, 806), "Поиск друзей");
+
+        // Поле ввода
+        RoomText(root, "Введите имя игрока", new Rectangle(305, 189, 400, 45), 29, false, RoomMuted);
+        var input = RoomInput(root, new TextBox(), new Rectangle(305, 240, 700, 63), _searchQueryDraft, "Например: Иван", !_roomBusy);
+        input.TextChanged += (_, e) => _searchQueryDraft = e.NewValue;
+        
+        // Кнопка поиска
+        RoomButton(root, new Rectangle(1025, 240, 336, 63), "Найти", () => _ = SearchFriendsAsync(), !_roomBusy, true, size: 30);
+
+        RoomRule(root, new Rectangle(305, 330, 1056, 2));
+
+        // Результаты поиска
+        if (_searchResults.Count == 0)
+        {
+            RoomText(root, "Здесь появятся результаты поиска", new Rectangle(305, 385, 1056, 90), 39, true, RoomMuted);
+        }
+        else
+        {
+            for (int i = 0; i < _searchResults.Count && i < 5; i++)
+            {
+                var user = _searchResults[i];
+                int y = 360 + i * 80;
+                
+                RoomText(root, user.Username, new Rectangle(322, y, 400, 65), 36, false);
+                
+                // В зависимости от статуса отношений рисуем разные кнопки
+                if (user.Relation == RelationState.Friends)
+                {
+                    RoomText(root, "Уже в друзьях", new Rectangle(800, y, 250, 65), 30, true, RoomMuted);
+                }
+                else if (user.Relation == RelationState.RequestSent)
+                {
+                    RoomText(root, "Заявка отправлена", new Rectangle(800, y, 250, 65), 30, true, RoomMuted);
+                }
+                else if (user.Relation == RelationState.RequestReceived)
+                {
+                    RoomText(root, "Хочет добавить вас", new Rectangle(800, y, 250, 65), 30, true, RoomGold);
+                    // (Опционально) Тут можно сделать кнопку "Принять"
+                }
+                else // RelationState.None
+                {
+                    RoomButton(root, new Rectangle(1050, y + 5, 311, 55), "Добавить", () => 
+                    {
+                        _ = SendFriendRequestAsync(user.UserId, user.Username);
+                    }, !_roomBusy, true, size: 28);
+                }
+                RoomRule(root, new Rectangle(305, y + 75, 1056, 1));
+            }
+        }
+        RoomNotice(root, new Rectangle(305, 800, 1056, 40));
+    }
+
+    private void BuildFriendRequests(Panel root)
+    {
+        RoomFrame(root, new Rectangle(220, 75, 1232, 806), "Заявки в друзья");
+        RoomButton(root, new Rectangle(1144, 189, 217, 63), "Обновить",
+            () => _ = RefreshRequestsAsync(showErrors: true), !_roomBusy, size: 30);
+
+        RoomText(root, "От кого", new Rectangle(322, 267, 500, 45), 29, false, RoomMuted);
+        RoomRule(root, new Rectangle(305, 316, 1056, 2));
+
+        if (_friendRequests.Count == 0)
+        {
+            RoomText(root, "Новых заявок нет", new Rectangle(305, 385, 1056, 90), 39, true, RoomMuted);
+        }
+        else
+        {
+            for (int i = 0; i < _friendRequests.Count && i < 5; i++)
+            {
+                var request = _friendRequests[i];
+                int y = 330 + i * 80;
+
+                RoomText(root, request.FromUsername, new Rectangle(322, y, 440, 65), 36, false);
+                RoomButton(root, new Rectangle(790, y + 5, 280, 55), "Принять",
+                    () => _ = RespondToRequestAsync(request, accept: true), !_roomBusy, true, size: 28);
+                RoomButton(root, new Rectangle(1081, y + 5, 280, 55), "Отклонить",
+                    () => _ = RespondToRequestAsync(request, accept: false), !_roomBusy, size: 28);
+                RoomRule(root, new Rectangle(305, y + 75, 1056, 1));
+            }
+
+            if (_friendRequests.Count > 5)
+                RoomText(root, $"И ещё заявок: {_friendRequests.Count - 5}", new Rectangle(305, 740, 1056, 40), 28, true, RoomMuted);
+        }
+        RoomNotice(root, new Rectangle(305, 800, 1056, 40));
+    }
+    
+    private Texture2D MakeCircleTexture(int diameter, Color color)
+    {
+        var texture = new Texture2D(GraphicsDevice, diameter, diameter);
+        var pixels = new Color[diameter * diameter];
+        float r = diameter / 2f;
+        for (int y = 0; y < diameter; y++)
+        for (int x = 0; x < diameter; x++)
+        {
+            float dx = x + .5f - r, dy = y + .5f - r;
+            float alpha = Math.Clamp(r - MathF.Sqrt(dx * dx + dy * dy), 0f, 1f);
+            pixels[y * diameter + x] = color * alpha;   // premultiplied, как остальные текстуры
+        }
+        texture.SetData(pixels);
+        return texture;
+    }
+    
+private async Task SendFriendRequestAsync(Guid targetId, string username)
+{
+    SetRoomMessage("Отправляем заявку...");
+    var account = _networkClient.AccountToken;
+    var result = await _networkClient.SendFriendRequestAsync(targetId, account);
+    
+    QueueSocialUpdate(account, () =>
+    {
+        if (result.Ok)
+        {
+            SetRoomMessage($"Заявка отправлена игроку {username}");
+            _ = SearchFriendsAsync(); // Обновляем список, чтобы кнопка "Добавить" пропала
+        }
+        else
+        {
+            SetRoomMessage(result.Error ?? "Ошибка", true);
+        }
+    });
+}
+    
+    
 }

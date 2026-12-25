@@ -8,6 +8,8 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using GameDomain.Friendship;
+
 
 namespace GameClient;
 
@@ -21,6 +23,8 @@ public class GameClient : IAsyncDisposable
     private readonly HttpClient _httpClient;
     private string? _accessToken;
     private readonly SemaphoreSlim _authenticationGate = new(1, 1);
+    private CancellationTokenSource _accountRequests = new();
+    public CancellationToken AccountToken { get; private set; }
 
     public string? GameCode { get; private set; }
     public string? AuthenticatedUsername { get; private set; }
@@ -47,7 +51,9 @@ public class GameClient : IAsyncDisposable
     public event Action<PlayerReconnectedEvent>? PlayerReconnected;
     public event Action<RoomConnectionState, string?>? RoomConnectionChanged;
     public event Action<InitialPlacementSubmittedEvent>? InitialPlacementSubmitted;
-
+    public event Action<LobbyInviteDto, CancellationToken>? LobbyInviteReceived;
+    public event Action<FriendRequestDto, CancellationToken>? FriendRequestReceived;
+    
 
     public GameClient(
         string baseUrl, ILogger<GameClient> logger, HttpClient? httpClient = null)
@@ -55,6 +61,7 @@ public class GameClient : IAsyncDisposable
         _baseUrl = baseUrl.TrimEnd('/');
         _httpClient = httpClient ?? new HttpClient();
         _logger = logger;
+        AccountToken = _accountRequests.Token;
     }
 
     public async Task<(bool Ok, string? Error)> CreateSessionAsync()
@@ -206,6 +213,7 @@ public class GameClient : IAsyncDisposable
                 return (false, "Сервер не подтвердил вход.");
 
             // An existing hub connection keeps the identity it authenticated with.
+            RenewAccountToken();
             await DisconnectAsync();
             _accessToken = accessToken;
             AuthenticatedUsername = username;
@@ -238,6 +246,7 @@ public class GameClient : IAsyncDisposable
             if (_hasJoinedSession)
                 return (false, "Сначала покиньте комнату.");
 
+            RenewAccountToken();
             await DisconnectAsync();
             _accessToken = null;
             AuthenticatedUsername = null;
@@ -248,6 +257,14 @@ public class GameClient : IAsyncDisposable
         {
             _authenticationGate.Release();
         }
+    }
+
+    private void RenewAccountToken()
+    {
+        _accountRequests.Cancel();
+        _accountRequests.Dispose();
+        _accountRequests = new CancellationTokenSource();
+        AccountToken = _accountRequests.Token;
     }
 
     private static string? ParseAccessToken(string body)
@@ -590,7 +607,13 @@ public class GameClient : IAsyncDisposable
         _hub.On<InitialPlacementSubmittedEvent>(
             "InitialPlacementSubmitted",
             value => InitialPlacementSubmitted?.Invoke(value));
-
+        var account = AccountToken;
+        connection.On<LobbyInviteDto>("LobbyInviteReceived",
+            value => LobbyInviteReceived?.Invoke(value, account));
+        connection.On<FriendRequestDto>("FriendRequestReceived",
+            value => FriendRequestReceived?.Invoke(value, account));
+        
+        
         await connection.StartAsync();
     }
 
@@ -709,6 +732,134 @@ public class GameClient : IAsyncDisposable
         return null;
     }
 
+    private async Task<HubConnection> GetSocialConnectionAsync(CancellationToken account)
+    {
+        await _authenticationGate.WaitAsync(account);
+        try
+        {
+            account.ThrowIfCancellationRequested();
+            await EnsureConnectedAsync();
+            return _hub!;
+        }
+        finally
+        {
+            _authenticationGate.Release();
+        }
+    }
+
+    public async Task<(bool Ok, string? Error, List<UserSearchResultDto>? Value)> SearchUsersAsync(string query, CancellationToken account)
+    {
+        try
+        {
+            var connection = await GetSocialConnectionAsync(account);
+            var results = await connection.InvokeAsync<List<UserSearchResultDto>>("SearchUsers", query, account);
+            return (true, null, results);
+        }
+        catch (HubException ex) { return (false, ex.Message, null); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "SearchUsers failed");
+            return (false, "Не удалось подключиться к серверу. Войдите в аккаунт.", null);
+        }
+    }
+
+    public async Task<(bool Ok, string? Error)> SendFriendRequestAsync(Guid targetUserId, CancellationToken account)
+    {
+        try
+        {
+            var connection = await GetSocialConnectionAsync(account);
+            await connection.InvokeAsync("SendFriendRequest", targetUserId, account);
+            return (true, null);
+        }
+        catch (HubException ex) { return (false, ex.Message); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "SendFriendRequest failed");
+            return (false, "Не удалось подключиться к серверу. Войдите в аккаунт.");
+        }
+    }
+
+    public async Task<(bool Ok, string? Error, List<FriendDto>? Value)> GetFriendsAsync(CancellationToken account)
+    {
+        try
+        {
+            var connection = await GetSocialConnectionAsync(account);
+            var friends = await connection.InvokeAsync<List<FriendDto>>("GetFriends", account);
+            return (true, null, friends);
+        }
+        catch (HubException ex) { return (false, ex.Message, null); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "GetFriends failed");
+            return (false, "Не удалось подключиться к серверу. Войдите в аккаунт.", null);
+        }
+    }
+    
+    public async Task<(bool Ok, string? Error, List<FriendRequestDto>? Value)> GetFriendRequestsAsync(CancellationToken account)
+    {
+        try
+        {
+            var connection = await GetSocialConnectionAsync(account);
+            var list = await connection.InvokeAsync<List<FriendRequestDto>>("GetFriendRequests", account);
+            return (true, null, list);
+        }
+        catch (HubException ex) { return (false, ex.Message, null); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "GetFriendRequests failed");
+            return (false, "Не удалось подключиться к серверу. Войдите в аккаунт.", null);
+        }
+    }
+
+    public async Task<(bool Ok, string? Error)> AcceptFriendRequestAsync(Guid requestId, CancellationToken account)
+    {
+        try
+        {
+            var connection = await GetSocialConnectionAsync(account);
+            await connection.InvokeAsync("AcceptFriendRequest", requestId, account);
+            return (true, null);
+        }
+        catch (HubException ex) { return (false, ex.Message); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "AcceptFriendRequest failed");
+            return (false, "Не удалось подключиться к серверу.");
+        }
+    }
+
+    public async Task<(bool Ok, string? Error)> DeclineFriendRequestAsync(Guid requestId, CancellationToken account)
+    {
+        try
+        {
+            var connection = await GetSocialConnectionAsync(account);
+            await connection.InvokeAsync("DeclineFriendRequest", requestId, account);
+            return (true, null);
+        }
+        catch (HubException ex) { return (false, ex.Message); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "DeclineFriendRequest failed");
+            return (false, "Не удалось подключиться к серверу.");
+        }
+    }
+    
+    
+    public async Task<(bool Ok, string? Error)> InviteFriendAsync(string lobbyCode, Guid friendId, CancellationToken account)
+    {
+        try
+        {
+            var connection = await GetSocialConnectionAsync(account);
+            await connection.InvokeAsync("InviteFriend", lobbyCode, friendId, account);
+            return (true, null);
+        }
+        catch (HubException ex) { return (false, ex.Message); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "InviteFriend failed");
+            return (false, "Не удалось подключиться к серверу. Войдите в аккаунт.");
+        }
+    }
+    
     private void ClearSession()
     {
         GameCode = null;

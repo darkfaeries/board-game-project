@@ -149,6 +149,8 @@ partial class GameHub : Hub
         {
             if (session.IsRemoved)
                 throw new HubException("Session not found.");
+            if (session.GetGameState().Status != GameStatus.WaitingForPlayers)
+                throw new HubException("Игра уже началась.");
             var color = session.GivePlayerColor() ?? throw new HubException("No available colors for player");
             if (!session.JoinSession(new Player(userId, username, color)))
             {
@@ -840,8 +842,9 @@ partial class GameHub : Hub
 
     private Guid GetUserIdFromContext()
     {
-        var userIdString = Context?.User?.FindFirstValue(JwtRegisteredClaimNames.Sub);
-        _logger.LogWarning($"ID in JWT claims: {userIdString}");
+        var userIdString = Context?.User?.FindFirstValue(ClaimTypes.NameIdentifier)
+                           ?? Context?.User?.FindFirstValue(JwtRegisteredClaimNames.Sub);
+
         if (Guid.TryParse(userIdString, out var userId))
         {
             return userId;

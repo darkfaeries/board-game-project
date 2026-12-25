@@ -1,3 +1,4 @@
+using GameDomain.Friendship;
 using Microsoft.AspNetCore.SignalR;
 using WebAPI.API;
 
@@ -43,4 +44,7 @@ sealed class FriendNotifier : IFriendNotifier
         var dto = new FriendStatusChangedDto(userId, _presence.GetStatus(userId));
         await _hub.Clients.Groups(groups).SendAsync("FriendStatusChanged", dto);
     }
+    
+    public Task LobbyInviteAsync(Guid toUserId, LobbyInviteDto dto) =>
+        _hub.Clients.Group(FriendGroups.For(toUserId)).SendAsync("LobbyInviteReceived", dto);
 }

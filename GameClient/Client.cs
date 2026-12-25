@@ -6,6 +6,7 @@ using System;
 using System.Threading.Tasks;
 using System.Collections.Concurrent;
 using System.Linq;
+using GameDomain.Friendship;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace GameClient
@@ -54,7 +55,12 @@ namespace GameClient
         private volatile string? _pendingTradeNotice;
         private readonly ConcurrentQueue<AxialCoords> _pendingTribeCollections = new();
         private readonly ConcurrentQueue<(string? GameCode, ExplorerMovedEvent Move)> _explorerMoves = new();
-
+        private List<FriendDto> _myFriends = new();
+        private List<UserSearchResultDto> _searchResults = new();
+        private string _searchQueryDraft = "";
+        private List<FriendRequestDto> _friendRequests = new();
+        private List<LobbyInviteDto> _lobbyInvites = new();
+        
         private Guid? _myPlayerId;
         private bool _gameStarted;
         private int _gameStartEventPending;
@@ -191,6 +197,22 @@ namespace GameClient
                 _winner = new WinnerState(value.Id);
                 _snapshotDirty = true;
             };
+            
+            _networkClient.LobbyInviteReceived += (invite, account) => QueueSocialUpdate(account, () =>
+            {
+                _lobbyInvites.RemoveAll(i => i.FromUserId == invite.FromUserId);
+                _lobbyInvites.Add(invite);
+                SetRoomMessage($"{invite.FromUsername} приглашает вас в игру");
+            });
+            _networkClient.FriendRequestReceived += (request, account) => QueueSocialUpdate(account, () =>
+            {
+                if (_friendRequests.Any(r => r.RequestId == request.RequestId)) return;
+                _friendRequests.Add(request);
+                if (_appState == AppState.MainMenu && (_roomPage == RoomPage.Home || _roomPage == RoomPage.Requests))
+                    BuildRoomPage();
+            });
+            
+            
         }
 
         protected override void LoadContent()
